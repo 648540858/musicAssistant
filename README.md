@@ -40,7 +40,7 @@ MusicAssistant 用于管理本地音乐文件库：扫描音乐文件建立曲�
 ### 本地运行
 
 ```bash
-go build -o musicassistant .
+go build -o musicassistant ./cmd/musicassistant
 ./musicassistant --root /path/to/music --data-dir ./var --port 127.0.0.1:8080
 ```
 
@@ -107,18 +107,3 @@ go build -o musicassistant .
 2. **服务条款**：调用上述音乐平台的网页接口可能违反相应平台的服务条款；接口可能随时失效或受限。
 3. **数据合规**：请勿大规模批量采集；大规模抓取他人平台数据可能涉及《反不正当竞争法》《数据安全法》等法规的风险。
 4. **担保免责**：软件按"原样"（AS IS）提供，不包含任何担保；作者不对因使用本软件引起的任何损失、数据问题或法律纠纷承担责任。
-
-### Disclaimer (English)
-
-**Third-party services used by this tool**:
-
-- **QQ Music, Kugou, NetEase, Kuwo**: song search metadata, lyrics and cover art fetched via their web endpoints (unofficial, not public APIs);
-- **LRCLIB**: open lyrics library, public API;
-- **iTunes Search API**: Apple's public search API.
-
-**Potential legal risks** (borne by the user):
-
-1. **Copyright**: lyrics and cover art are copyrighted works. Content is written only into your local files for personal, private use; no commercial use, redistribution or republication.
-2. **Terms of service**: calling the above platforms' web endpoints may violate their terms; endpoints may stop working or be restricted at any time.
-3. **Data compliance**: do not mass-scrape; large-scale scraping of third-party platform data may carry risks under the Anti-Unfair Competition Law, Data Security Law, etc.
-4. **No warranty**: the software is provided "AS IS", without any warranty; the authors are not liable for any loss, data issues or legal disputes arising from its use.

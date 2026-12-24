@@ -29,7 +29,7 @@ build_fpk() {
 
   rm -f "${PKG}/app/bin/musicassistant" "${PKG}/app/bin/ffmpeg" || true
   echo "[${platform}] compiling Go binary..."
-  CGO_ENABLED=0 GOARCH="${goarch}" GOOS=linux go build -trimpath -ldflags="-s -w" -o "${PKG}/app/bin/musicassistant" .
+  CGO_ENABLED=0 GOARCH="${goarch}" GOOS=linux go build -trimpath -ldflags="-s -w" -o "${PKG}/app/bin/musicassistant" ./cmd/musicassistant
   if [ "${BUNDLE_FFMPEG:-0}" = "1" ]; then
     if [ "${platform}" = "x86" ] && [ -x /home/lin/soft/ffmpeg/ffmpeg ]; then
       echo "[${platform}] bundling ffmpeg for audio streaming transcode..."

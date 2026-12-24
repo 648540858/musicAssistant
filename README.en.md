@@ -40,7 +40,7 @@ Supported formats: MP3, FLAC, DSF/DFF/APE, WMA, M4A, OGG, WAV, AIF/AIFF.
 ### Local run
 
 ```bash
-go build -o musicassistant .
+go build -o musicassistant ./cmd/musicassistant
 ./musicassistant --root /path/to/music --data-dir ./var --port 127.0.0.1:8080
 ```
 
