@@ -20,9 +20,13 @@ function onKey(ev) {
   else if (ev.key === 'Enter' && (!ev.target || ev.target.tagName !== 'BUTTON')) { ev.preventDefault(); closeDialog(true) }
 }
 
-function onOk() { closeDialog(true) }
-function onCancel() { closeDialog(false) }
-function onClose() { closeDialog(false) }
+// 关闭前把 checkbox 勾选状态写回 dialogState（供 appDialogChecked() 读取，原 appDialogChecked 语义）
+function syncChecked() {
+  if (dialogState.checkbox) dialogState.checkbox.checked = checked.value
+}
+function onOk() { syncChecked(); closeDialog(true) }
+function onCancel() { syncChecked(); closeDialog(false) }
+function onClose() { syncChecked(); closeDialog(false) }
 
 onMounted(() => document.addEventListener('keydown', onKey))
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))

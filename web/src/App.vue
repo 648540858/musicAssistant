@@ -1,22 +1,63 @@
 <script setup>
 // 应用根组件（.app-layout > .main-content 骨架照抄 internal/app/web.go body()）。
-// 曲库列表域：AppHeader（搜索/排序/筛选/歌手 chip）+ AppToolbar（扫描等）+ SongCardList（无限滚动卡片列表）。
-// 卡片 play/edit/scrape 与工具栏各操作暂用占位提示（播放器/编辑/刮削/各弹窗属后续移植域）。
+// 总装：曲库列表域 + 各弹窗/侧栏/播放器域组件全部挂载，入口事件接各 store。
+// 编辑/刮削域（EditModal/ScrapeModal）由 edit 域 worker 交付后接入。
 import { onMounted } from 'vue'
 import { installModalDrag } from './composables/useModalDrag.js'
 import { initTheme } from './composables/useTheme.js'
 import { statusText, showToast } from './composables/useToast.js'
 import { useSongsStore } from './stores/songs.js'
+import { usePlayerStore } from './stores/player.js'
+import { useArtistStore } from './stores/artists.js'
+import { useFolderStore } from './stores/folders.js'
+import { useStatsStore } from './stores/stats.js'
+import { useLogsStore } from './stores/logs.js'
+import { useHistoryStore } from './stores/history.js'
+import { useTrashStore } from './stores/trash.js'
+import { useSettingsStore } from './stores/settings.js'
+import { useOrganizeStore } from './stores/organize.js'
+import { useDuplicatesStore } from './stores/duplicates.js'
+import { useBatchTagStore } from './stores/batchTag.js'
+import { useFnMusicStore } from './stores/fnmusic.js'
 import ToastHost from './components/ToastHost.vue'
 import AppDialog from './components/AppDialog.vue'
 import GatewayAuthModal from './components/GatewayAuthModal.vue'
 import AppHeader from './components/AppHeader.vue'
 import AppToolbar from './components/AppToolbar.vue'
 import SongCardList from './components/SongCardList.vue'
+import ArtistSidebar from './components/ArtistSidebar.vue'
+import FolderSidebar from './components/FolderSidebar.vue'
+import FolderBackdrop from './components/FolderBackdrop.vue'
+import PlayerModal from './components/PlayerModal.vue'
+import Playbar from './components/Playbar.vue'
+import PlaylistPanel from './components/PlaylistPanel.vue'
+import StatsModal from './components/StatsModal.vue'
+import LogsModal from './components/LogsModal.vue'
+import HistoryModal from './components/HistoryModal.vue'
+import TrashModal from './components/TrashModal.vue'
+import OrganizeModal from './components/OrganizeModal.vue'
+import DuplicatesModal from './components/DuplicatesModal.vue'
+import BatchTagModal from './components/BatchTagModal.vue'
+import SettingsModal from './components/SettingsModal.vue'
+import FnMusicModal from './components/FnMusicModal.vue'
+import FnConfigModal from './components/FnConfigModal.vue'
 
 const songsStore = useSongsStore()
+const playerStore = usePlayerStore()
+const artistsStore = useArtistStore()
+const foldersStore = useFolderStore()
+const statsStore = useStatsStore()
+const logsStore = useLogsStore()
+const historyStore = useHistoryStore()
+const trashStore = useTrashStore()
+const settingsStore = useSettingsStore()
+const organizeStore = useOrganizeStore()
+const duplicatesStore = useDuplicatesStore()
+const batchTagStore = useBatchTagStore()
+const fnStore = useFnMusicStore()
 
 function placeholder() { showToast('功能移植中…') }
+function playPath(path) { if (path) playerStore.openSong(path) }
 
 onMounted(() => {
   initTheme()
@@ -28,12 +69,35 @@ onMounted(() => {
 <template>
   <div class="app-layout">
     <div class="main-content">
-      <AppHeader @toggle-artist-sidebar="placeholder" @toggle-folder-sidebar="placeholder" />
-      <AppToolbar @batch="placeholder" @organize="placeholder" @tools="placeholder" @fn="placeholder" @stats="placeholder" @trash="placeholder" @settings="placeholder" />
+      <AppHeader @toggle-artist-sidebar="artistsStore.toggleSidebar()" @toggle-folder-sidebar="foldersStore.toggleSidebar()" />
+      <AppToolbar
+        @batch="batchTagStore.openModal()"
+        @organize="organizeStore.openModal()"
+        @tools="duplicatesStore.open()"
+        @fn="fnStore.openView()"
+        @stats="statsStore.openStats()"
+        @trash="trashStore.openModal()"
+        @settings="settingsStore.open()" />
       <div id="status" class="status">{{ statusText }}</div>
-      <SongCardList @play="placeholder" @edit="placeholder" @scrape="placeholder" />
+      <SongCardList @play="playPath" @edit="placeholder" @scrape="placeholder" />
     </div>
   </div>
+  <ArtistSidebar />
+  <FolderSidebar @open-edit="placeholder" />
+  <FolderBackdrop />
+  <PlayerModal />
+  <Playbar />
+  <PlaylistPanel />
+  <StatsModal @play="playPath" @edit="placeholder" />
+  <LogsModal />
+  <HistoryModal />
+  <TrashModal />
+  <OrganizeModal @close="organizeStore.closeModal()" />
+  <DuplicatesModal @close="duplicatesStore.close()" @play="playPath" />
+  <BatchTagModal @close="batchTagStore.closeModal()" />
+  <SettingsModal />
+  <FnMusicModal />
+  <FnConfigModal />
   <ToastHost />
   <AppDialog />
   <GatewayAuthModal />

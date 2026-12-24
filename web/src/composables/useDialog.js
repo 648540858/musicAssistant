@@ -34,6 +34,13 @@ export function openAppDialog(opts) {
   })
 }
 
+// appDialogChecked()：确认框 checkbox 是否被勾选（原 appDialogChecked js:2267 移植；
+// 撤销确认框「遇见错误时继续撤销其余项目」→ continue_error=1）。
+// AppDialog.vue 关闭时把勾选状态写回 dialogState.checkbox.checked。
+export function appDialogChecked() {
+  return !!(dialogState.checkbox && dialogState.checkbox.checked)
+}
+
 // closeDialog(result)：由 AppDialog.vue 调用；resolve(true/false)（与原 closeAppDialog 一致）。
 export function closeDialog(result) {
   const r = dialogResolve
