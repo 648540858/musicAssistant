@@ -3,14 +3,7 @@
 
 export const base = window.location.pathname.replace(/\/$/, '')
 
-let gatewayAuthExpiredShown = false
-
-function showGatewayAuthExpired() {
-  if (gatewayAuthExpiredShown) return
-  gatewayAuthExpiredShown = true
-  // 网关登录态失效：提示重新登录（原 showGatewayAuthExpired 行为，后续阶段完善）。
-  console.warn('[musicassistant] 网关登录态失效，请刷新页面重新登录')
-}
+import { showGatewayAuthExpired } from '../composables/useGatewayAuth.js'
 
 // api(path, opts)：fetch 包装。
 // - 默认 cache:no-store
