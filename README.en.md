@@ -1,27 +1,31 @@
 # MusicAssistant
 
-A self-hosted local music library manager with an embedded Web UI, designed for deployment behind the fnOS iframe gateway.
+A self-hosted local music library manager with an embedded Web UI, designed for deployment on fnOS.
 
 **Languages**: [简体中文](README.md) · [English] (this file)
 
 ---
 
-## Overview
+## What this project does
 
-This project provides complete management capabilities for a local music library:
+MusicAssistant manages a local music file library: it scans music directories to build a song catalog, completes song metadata (title, artist, album, year, lyrics, cover), and provides editing, playback, organizing and cleanup capabilities, with integration into fnOS Music favorites and playlists. Every write operation can be undone.
 
-- Incremental scanning with a SQLite-backed store for songs, artists and albums
-- Multi-source metadata scraping and completion (QQ Music, Kugou, NetEase, Kuwo, LRCLIB, iTunes)
-- Per-song metadata editing, cover upload and rollback
-- Lyrics and cover embedding
-- Built-in playback view (synced scrolling lyrics, cover background, preview cache)
-- Duplicate detection and template-based organizing
-- fnOS Music account integration (favorites and playlist management)
-- Every write operation is recorded in history and can be undone
+## Main features
+
+- **Library scanning**: scans music directories to build a catalog of songs, artists and albums; rescans only process changed files, and interrupted scans can resume.
+- **Metadata completion**: searches QQ Music, Kugou, NetEase, Kuwo, LRCLIB and iTunes for matching songs, compares candidates and fills fields as selected (missing fields only by default).
+- **Lyrics and covers**: writes lyrics, embeds album covers; supports uploading replacement covers and rollback.
+- **Per-song editing**: edit dialog for all tag fields, with playback preview.
+- **Playback**: built-in playback view with synced scrolling lyrics, cover background, playback controls and volume.
+- **Organize and cleanup**: detects duplicate songs and albums; organizes file names and directory structure by template, skipping conflicts automatically.
+- **fnOS Music integration**: favorite / unfavorite, playlist management (create, delete, add, move), list search and paginated playback, backup and import of playlists and favorites.
+- **Operation history**: every edit, scrape and organize operation is recorded and can be undone in one step.
+
+Supported formats: MP3, FLAC, DSF/DFF/APE, WMA, M4A, OGG, WAV, AIF/AIFF.
 
 ## Screenshots
 
-<!-- Screenshot placeholders: insert the following UI screenshots here (recommended location: docs/screenshots/) -->
+<!-- Screenshot placeholders: insert UI screenshots here (recommended location: docs/screenshots/) -->
 
 <!-- Library view: ![Library view](docs/screenshots/library.png) -->
 
@@ -30,49 +34,6 @@ This project provides complete management capabilities for a local music library
 <!-- Player view: ![Player view](docs/screenshots/player.png) -->
 
 <!-- Settings page: ![Settings page](docs/screenshots/settings.png) -->
-
-## Feature details
-
-### Library, scanning and operation history
-
-- Songs, artists, albums, field provenance and operation records are stored in SQLite (`<data-dir>/library.db`, WAL mode); the legacy `index.json` is migrated automatically.
-- Incremental scan: unchanged files (same size and mtime) are skipped; new or changed files are re-read and committed in batches; deleted files are removed only after a full traversal; interrupted scans resume without re-reading committed files.
-- Field provenance tracking: every tag field records its source (`local`, `qq`, `kugou`, `user`).
-- Operation history: manual edits, scrapes, metadata writes and organize moves are recorded; every operation can be undone from the UI or via `POST /api/undo`.
-
-### Metadata scraping and completion
-
-- Providers: QQ Music, Kugou, NetEase, Kuwo (web endpoints), LRCLIB (open lyrics library), iTunes Search API; per-provider throttling with a 10-minute in-memory cache.
-- Candidate comparison: `GET /api/metadata/candidates?path=...` returns the best match from each provider with a score and confidence (high / medium / low).
-- Field-level preview and apply: pick a candidate, tick fields (title, artist, album, year, lyrics, cover); by default only missing fields are filled, with optional overwrite; tag writes are atomic and produce undo snapshots.
-- Supported formats: MP3, FLAC, DSF/DFF/APE (ID3-prefixed), WMA (ASF), M4A, OGG, WAV (read), AIF/AIFF (read).
-- Legacy `/api/scrape`, `/api/scrapeBatch` and `/api/edit` remain available and also record history while preserving unrelated tag fields.
-
-### Edit dialog and playback
-
-- The edit dialog shows the current embedded cover and supports uploading a replacement image (`/api/cover`, `/api/cover/upload`); covers can be rolled back, all with history and undo support.
-- Playback view: hides the edit form while playing, providing a large cover, blurred-cover background, lyrics and tags tabs, progress seek, prev/next/play controls, volume, synced scrolling lyrics and full tag display.
-- Playback audio uses a 96kbps MP3 compressed preview cache (`audio-cache/`, 2GB LRU) for fast start and instant replays; browser-friendly formats stream via HTTP Range, while FLAC/DSF/DFF/APE/WMA/AIFF are transcoded by ffmpeg (the x86 fpk bundles `bin/ffmpeg`, or ffmpeg is auto-detected from the system PATH / `--ffmpeg`).
-
-### fnOS Music integration
-
-- A dedicated fnOS Music account can be configured under "Settings → fnOS account" or in "Playlists"; the server address is taken from the current server automatically and can also be overridden via `--fnmusic-*` flags or `data-dir/fnmusic.json`.
-- Library cards, the edit dialog and the player show fnOS favorite status, with favorite and unfavorite support.
-- Playlist management: create, delete, add songs, move songs, view playlist contents.
-- Favorite lists and playlist details support search, pagination (50 per page, scales to thousands of songs) and in-list playback; "Play all" queues the whole list and plays the first song.
-- Playlists and favorite lists both support backup and import (JSON format).
-- Playlist covers are taken from the first song in the playlist with a valid cover (invalid cover IDs are filtered, falling back to the album cover).
-- When the login token expires, it is automatically refreshed with the saved account credentials and the request retried once; concurrent requests share a single renewal.
-
-### Organize and cleanup
-
-- Duplicate detection: `GET /api/duplicates`, covering duplicate tracks and duplicate albums; the UI compares metadata, format, size and duration differences directly.
-- Template organize: `POST /api/organize/preview` (dry-run) and `POST /api/organize/apply`; available variables `{artist}`, `{album}`, `{title}`, `{year}`, `{track}`, `{disc}`, `{ext}`, `{format}`, `{filename}`; conflicts are skipped automatically; batches are recorded in operation history and can be undone.
-
-### Settings
-
-- The toolbar "Settings" entry provides: fnOS Music account configuration, scrape database toggles (QQ / Kugou / NetEase / Kuwo), and lyrics / metadata scoring weights (title / artist / cover / lyrics, auto-normalized on save).
-- Settings persist in `<data-dir>/settings.json` and survive restarts.
 
 ## Running
 
@@ -85,7 +46,7 @@ go build -o musicassistant .
 
 Open `http://127.0.0.1:8080/`.
 
-### Deploy as an fnOS native app (Unix socket + iframe)
+### Deploy as an fnOS native app
 
 ```bash
 ./musicassistant \
@@ -97,21 +58,22 @@ Open `http://127.0.0.1:8080/`.
 
 Or deploy the fpk built by `build.sh` (see the Development section).
 
-### CLI options
+### Common options
 
 ```text
 --root PATH              music root; repeatable
---port HOST:PORT         listen TCP address (local dev default 127.0.0.1:8080)
---socket FILE            listen on this Unix socket (fnOS gateway mode)
+--port HOST:PORT         listen TCP address
+--socket FILE            listen on a Unix socket (fnOS gateway mode)
 --base-url /app/name     route base path (fnOS gatewayPrefix)
---data-dir DIR           SQLite DB / cache directory
+--data-dir DIR           database and cache directory
 --provider qq,kugou      provider order
---proxy URL              provider HTTP proxy (best-effort)
 --overwrite missing      missing | all | replace
---fnmusic-url URL        fnOS Music address (e.g. http://192.168.1.10:5666/music)
---fnmusic-user USER      fnOS Music dedicated account
---fnmusic-pass PASS      fnOS Music dedicated account password
+--fnmusic-url URL        fnOS Music address
+--fnmusic-user USER      fnOS Music account
+--fnmusic-pass PASS      fnOS Music password
 ```
+
+Run `./musicassistant --help` for the full option list.
 
 ## Development
 
