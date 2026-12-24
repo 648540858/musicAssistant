@@ -22,6 +22,23 @@ APPNAME=musicassistant
   cat LICENSE
 } > "${PKG}/LICENSE"
 
+# ---- 前端构建：Vue 工程 → 静态产物 → Go 嵌入目录 ----
+# Vue 构建产物经 go:embed 嵌入 Go 二进制（internal/app/webdist，见 webui.go）。
+# 打包时必须重新生成，否则会用旧前端产物。仓库内已提交一份当前产物，
+# 保证无 npm 的环境也能 go build（此时跳过重建并提示）。
+sync_webdist() {
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "[web] 未找到 npm：跳过前端构建（使用 internal/app/webdist 现有产物）"
+    return 0
+  fi
+  echo "[web] 构建 Vue 前端..."
+  ( cd web && { [ -d node_modules ] || npm ci; } && npm run build )
+  rm -rf internal/app/webdist
+  cp -r web/dist internal/app/webdist
+  echo "[web] 已同步到 internal/app/webdist（go:embed 嵌入二进制）"
+}
+sync_webdist
+
 build_fpk() {
   local platform="$1"      # x86 | arm
   local goarch="$2"        # amd64 | arm64

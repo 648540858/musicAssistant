@@ -78,7 +78,7 @@ func clientWantsGzip(req *http.Request) bool {
 // 音频流/文件下载/封面图片等端点排除：它们要么已是压缩格式，
 // 要么依赖 Range 请求或流式传输。
 func gzipResponseEligible(p string) bool {
-	if p == "/" || p == "/trim-web-app.js" || strings.HasPrefix(p, "/api/") {
+	if p == "/" || p == "/trim-web-app.js" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/assets/") {
 		switch {
 		case strings.HasPrefix(p, "/api/audio"):
 			return false
@@ -735,7 +735,10 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 	}
 	switch rel {
 	case "/":
-		sendHtml(w, indexHtml(a))
+		// 优先托管新版 Vue 前端（嵌入构建产物 webdist）；产物缺失时回退旧版页面
+		if !serveWebDist(w, "/") {
+			sendHtml(w, indexHtml(a))
+		}
 	case "/api/health":
 		sendJson(w, 200, map[string]any{"ok": true})
 	case "/api/settings":
@@ -975,9 +978,14 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.Write(trimWebAppSDK)
 	case "/favicon.ico":
-		sendHtml(w, "")
+		if !serveWebDist(w, "/favicon.ico") {
+			sendHtml(w, "")
+		}
 	default:
-		sendError(w, 404, "not found")
+		// 其余路径：先在前端构建产物中查找对应文件（js/css/静态资源），未命中才 404
+		if !serveWebDist(w, rel) {
+			sendError(w, 404, "not found")
+		}
 	}
 }
 
