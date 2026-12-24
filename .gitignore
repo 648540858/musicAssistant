@@ -1,0 +1,17 @@
+# 构建产物与发布包
+/musicassistant/
+*.fpk
+/musicassistant
+
+# 运行时数据
+.musicassistant-cache/
+audio-cache/
+*.db
+*.db-shm
+*.db-wal
+settings.json
+fnmusic.json
+
+# 编辑器/系统
+.DS_Store
+*.swp
