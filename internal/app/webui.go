@@ -26,8 +26,12 @@ var webRoot = func() fs.FS {
 }()
 
 // serveWebDist 尝试从嵌入的前端产物提供 rel 路径（"/" 映射到 index.html）。
+// base 为部署基础路径（a.BaseURL，形如 "/app/musicassistant"，无尾斜杠）。
+// 提供 index.html 且 base 非空时，将其中的绝对资源引用（/assets/...）重写为
+// base 前缀的绝对路径——子路径挂载（如 fnOS 网关 /app/musicassistant）下页面
+// 资源才能正确加载；根部署（base 为空）不重写，维持原行为。
 // 命中则写入响应并返回 true；未命中返回 false，由调用方回退（旧版页面/404）。
-func serveWebDist(w http.ResponseWriter, rel string) bool {
+func serveWebDist(w http.ResponseWriter, rel string, base string) bool {
 	rel = path.Clean(strings.TrimPrefix(rel, "/"))
 	if rel == "." || rel == "" {
 		rel = "index.html"
@@ -39,6 +43,14 @@ func serveWebDist(w http.ResponseWriter, rel string) bool {
 	data, err := fs.ReadFile(webRoot, rel)
 	if err != nil {
 		return false
+	}
+	// 子路径部署：index.html 的绝对资源引用补上 base 前缀，避免浏览器请求根级 /assets/ 而 404。
+	// 重写后的引用仍是绝对路径（以 / 开头），无论页面 URL 是否带尾斜杠都正确。
+	if rel == "index.html" && base != "" {
+		s := string(data)
+		s = strings.ReplaceAll(s, `"/assets/`, `"`+base+`/assets/`)
+		s = strings.ReplaceAll(s, `'/assets/`, `'`+base+`/assets/`)
+		data = []byte(s)
 	}
 	ext := path.Ext(rel)
 	ctype := mime.TypeByExtension(ext)

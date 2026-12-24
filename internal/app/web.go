@@ -735,8 +735,8 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 	}
 	switch rel {
 	case "/":
-		// 托管新版 Vue 前端（嵌入构建产物 webdist）
-		if !serveWebDist(w, "/") {
+		// 托管新版 Vue 前端（嵌入构建产物 webdist）；子路径部署时重写 index.html 资源引用
+		if !serveWebDist(w, "/", a.BaseURL) {
 			sendError(w, 500, "web dist missing")
 		}
 	case "/api/health":
@@ -978,10 +978,10 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
 		w.Write(trimWebAppSDK)
 	case "/favicon.ico":
-		serveWebDist(w, "/favicon.ico")
+		serveWebDist(w, "/favicon.ico", a.BaseURL)
 	default:
 		// 其余路径：先在前端构建产物中查找对应文件（js/css/静态资源），未命中才 404
-		if !serveWebDist(w, rel) {
+		if !serveWebDist(w, rel, a.BaseURL) {
 			sendError(w, 404, "not found")
 		}
 	}
