@@ -16,6 +16,7 @@ const PAGE_SIZE = 50 // 照抄 dupDetailPageSize=50
 
 export const useDuplicatesStore = defineStore('duplicates', () => {
   // ---- 视图状态机（照抄 web.go:6853-6864）----
+  const modalOpen = ref(false) // 弹窗可见性（原 openTools 打开 #toolsModal 的语义）
   const viewMode = ref('summary') // summary | detail
   const summary = ref(null) // {priority, summary:{track_groups,...,recommended_delete}, track_total, album_total}
   const detail = ref(null) // {page, page_size, total, track_total, album_total, groups, priority}
@@ -87,6 +88,7 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
 
   // ---- open（照抄 openTools js:6865）----
   function open() {
+    modalOpen.value = true
     gen.value++
     deletePoll.stop()
     deleteBarVisible.value = false
@@ -105,6 +107,7 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
   }
 
   function close() {
+    modalOpen.value = false
     gen.value++ // 作废在途检测/轮询
     detectPoll.stop()
     deletePoll.stop()
@@ -363,7 +366,7 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
     groups, totalPages, recommendedDelete,
     detectPct, detectInfo, detectError, deleteBarVisible, deletePct, deleteInfo,
     deleteAllBusy, selectedDeleteBusy, deleteBusyPath,
-    open, close, detect, refresh, loadDetailPage, loadMoreDetail, backToSummary,
+    modalOpen, open, close, detect, refresh, loadDetailPage, loadMoreDetail, backToSummary,
     deleteAllFromSummary, deleteSelectedPaths, deleteOne, deletePaths,
     dupHasDiff, dupProtectedPathsFromGroups, priorityLabel, refreshSongs,
   }

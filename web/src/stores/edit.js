@@ -95,7 +95,7 @@ export const useEditStore = defineStore('edit', () => {
     if (lyricsLoadError.value) return '歌词加载失败: ' + lyricsLoadError.value
     return '暂无歌词'
   })
-  const favActive = computed(() => !!fnStore.isFavorite.value(path.value))
+  const favActive = computed(() => !!fnStore.isFavorite(path.value)) // Pinia 实例上 computed 已自动解包，不能再 .value
   const infoRows = computed(() => {
     const s = song.value || {}
     const br = (s.duration > 0 && s.size > 0) ? Math.round(s.size * 8 / 1000 / s.duration) + ' kbps' : '未知'

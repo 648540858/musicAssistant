@@ -11,7 +11,7 @@ import { toastShow } from '../composables/useToast.js'
 let trimSDKPromise = null
 export function getTrimSDK() {
   if (!trimSDKPromise) {
-    trimSDKPromise = import(base + '/trim-web-app.js').then((m) => new m.TrimApp())
+    trimSDKPromise = import(/* @vite-ignore */ base + '/trim-web-app.js').then((m) => new m.TrimApp())
       .catch((e) => {
         trimSDKPromise = null
         throw new Error('加载飞牛前端授权 SDK 失败: ' + String((e && e.message) || e))

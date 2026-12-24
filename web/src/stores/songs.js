@@ -64,7 +64,10 @@ export const useSongsStore = defineStore('songs', () => {
       if (!isNaN(tc)) totalCount.value = tc
       for (const s of list) {
         songs.value.push(s)
-        if (s.path) visiblePaths.value.push(s.path)
+        if (s.path) {
+          visiblePaths.value.push(s.path)
+          songCache.value[s.path] = s // 照抄 web.go:4010：列表渲染循环填充 songCache（编辑/播放器/删除复用）
+        }
       }
       loadedCount.value += list.length
       if (loadedCount.value > totalCount.value) totalCount.value = loadedCount.value

@@ -188,7 +188,7 @@ function unbindAutoScroll() {
   scrollHandler = null
 }
 
-watch(() => store.open, (v) => {
+watch(() => store.modalOpen, (v) => {
   if (v) nextTick(bindAutoScroll)
   else unbindAutoScroll()
 })
@@ -200,7 +200,7 @@ function onPlay(path) {
 </script>
 
 <template>
-  <ModalShell :open="store.open" title="重复检测" box-class="modal-wide" @close="emit('close')">
+  <ModalShell :open="store.modalOpen" title="重复检测" box-class="modal-wide" @close="store.close(); emit('close')">
     <template #body>
       <div id="toolsResult" class="items" ref="contentRef">
         <!-- 删除进度条（照抄 dupDeleteProgressStart：插入 toolsResult 顶部） -->

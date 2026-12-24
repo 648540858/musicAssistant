@@ -10,6 +10,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': process.env.MA_API || 'http://127.0.0.1:8080',
+      // 飞牛宿主 SDK（Go 服务嵌入托管）：dev 模式下代理到同一服务，避免 404
+      '/trim-web-app.js': process.env.MA_API || 'http://127.0.0.1:8080',
     },
   },
   build: {
