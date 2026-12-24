@@ -1,11 +1,11 @@
 <script setup>
 // 应用根组件（.app-layout > .main-content 骨架照抄 internal/app/web.go body()）。
 // 总装：曲库列表域 + 各弹窗/侧栏/播放器域组件全部挂载，入口事件接各 store。
-// 编辑/刮削域（EditModal/ScrapeModal）由 edit 域 worker 交付后接入。
+// 编辑/刮削域（EditModal/ScrapeModal + edit/scrape store）已接入并通过 setPlayerHooks 装配跨域钩子。
 import { onMounted } from 'vue'
 import { installModalDrag } from './composables/useModalDrag.js'
 import { initTheme } from './composables/useTheme.js'
-import { statusText, showToast } from './composables/useToast.js'
+import { statusText } from './composables/useToast.js'
 import { useSongsStore } from './stores/songs.js'
 import { usePlayerStore } from './stores/player.js'
 import { useArtistStore } from './stores/artists.js'
@@ -41,6 +41,11 @@ import BatchTagModal from './components/BatchTagModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import FnMusicModal from './components/FnMusicModal.vue'
 import FnConfigModal from './components/FnConfigModal.vue'
+import EditModal from './components/EditModal.vue'
+import ScrapeModal from './components/ScrapeModal.vue'
+import { useEditStore } from './stores/edit.js'
+import { useScrapeStore } from './stores/scrape.js'
+import { setPlayerHooks } from './stores/player.js'
 
 const songsStore = useSongsStore()
 const playerStore = usePlayerStore()
@@ -55,8 +60,24 @@ const organizeStore = useOrganizeStore()
 const duplicatesStore = useDuplicatesStore()
 const batchTagStore = useBatchTagStore()
 const fnStore = useFnMusicStore()
+const editStore = useEditStore()
+const scrapeStore = useScrapeStore()
 
-function placeholder() { showToast('功能移植中…') }
+// 播放器跨域钩子（player.js:21-22 setPlayerHooks 消费点）：
+// edit.isEditOpenFor/readEditFormTag/getCoverCandidate/refreshAfterPlayerScrape/closeEdit
+// scrape.openScrapeResults；fn.isFavorite/toggleFavorite（收藏按钮）
+setPlayerHooks({ edit: editStore, scrape: scrapeStore, fn: fnStore })
+
+// 编辑入口（原歌曲卡片/目录树/统计明细点击 → openEditModal）
+function editPath(p) { if (p) editStore.openEdit(p) }
+// 刮削入口：照抄 player 预填模式，用列表缓存预填搜索表单，context='edit'（选中候选回填编辑表单）
+function scrapePath(p) {
+  const s = songsStore.getCachedSong(p) || {}
+  scrapeStore.openScrapeResults(p, 'edit', {
+    title: s.title || '', artist: s.artist || '', album: s.album || '',
+    year: s.year || '', track: s.track || '', disc: s.disc || '',
+  })
+}
 function playPath(path) { if (path) playerStore.openSong(path) }
 
 onMounted(() => {
@@ -79,16 +100,16 @@ onMounted(() => {
         @trash="trashStore.openModal()"
         @settings="settingsStore.open()" />
       <div id="status" class="status">{{ statusText }}</div>
-      <SongCardList @play="playPath" @edit="placeholder" @scrape="placeholder" />
+      <SongCardList @play="playPath" @edit="editPath" @scrape="scrapePath" />
     </div>
   </div>
   <ArtistSidebar />
-  <FolderSidebar @open-edit="placeholder" />
+  <FolderSidebar @open-edit="editPath" />
   <FolderBackdrop />
   <PlayerModal />
   <Playbar />
   <PlaylistPanel />
-  <StatsModal @play="playPath" @edit="placeholder" />
+  <StatsModal @play="playPath" @edit="editPath" />
   <LogsModal />
   <HistoryModal />
   <TrashModal />
@@ -98,6 +119,8 @@ onMounted(() => {
   <SettingsModal />
   <FnMusicModal />
   <FnConfigModal />
+  <EditModal />
+  <ScrapeModal />
   <ToastHost />
   <AppDialog />
   <GatewayAuthModal />
