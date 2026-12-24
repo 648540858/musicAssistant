@@ -2,6 +2,8 @@
 /musicassistant/
 *.fpk
 /musicassistant
+web/node_modules/
+web/dist/
 
 # 运行时数据
 .musicassistant-cache/
