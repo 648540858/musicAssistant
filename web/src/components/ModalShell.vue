@@ -24,9 +24,11 @@ const emit = defineEmits(['close'])
 
 const overlay = ref(null)
 
+// flush: 'post' —— 必须等 DOM 去掉 hidden 类之后再抬高 z-index：
+// 默认 pre 冲毁时元素还带 hidden，raiseModalOverlay 会直接 return，后开弹窗被先开弹窗盖住（如设置→操作历史）。
 watch(() => props.open, (v) => {
   if (v && overlay.value) raiseModalOverlay(overlay.value)
-})
+}, { flush: 'post' })
 
 function onClose() {
   emit('close')
