@@ -130,6 +130,13 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
         </div>
         <input type="file" id="fnPlImportFile" ref="plImportFile" accept=".json,application/json" style="display:none" @change="onPlImportChange">
         <input type="file" id="fnFavImportFile" ref="favImportFile" accept=".json,application/json" style="display:none" @change="onFavImportChange">
+        <div id="fnImportProgress" class="bt-progress-wrap fn-import-progress" v-show="fnStore.importProgVisible">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div class="bt-progressbar" style="flex:1"><span id="fnImportProgFill" class="bt-progressfill" :style="{ width: fnStore.importProgPct + '%' }"></span></div>
+            <span id="fnImportProgPct" style="font-size:12px;font-weight:700;min-width:42px;text-align:right">{{ fnStore.importProgPct }}%</span>
+          </div>
+          <div id="fnImportProgInfo" class="muted" style="font-size:12px;margin-top:6px">{{ fnStore.importProgInfo }}</div>
+        </div>
         <div class="fn-manager-body fn-split-body">
           <!-- 左侧：收藏置顶 + 歌单列表 -->
           <div class="fn-split-left">
@@ -141,13 +148,6 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
             <div class="fn-left-search"><input id="fnPlSearch" v-model="fnStore.fnPlQuery" placeholder="搜索歌单名称"></div>
             <div class="fn-error" id="fnPlBackupMsg" v-show="fnStore.plBackupMsg">{{ fnStore.plBackupMsg }}</div>
             <div class="fn-error" id="fnFavBackupMsg" v-show="fnStore.favBackupMsg">{{ fnStore.favBackupMsg }}</div>
-            <div id="fnImportProgress" class="bt-progress-wrap" v-show="fnStore.importProgVisible">
-              <div style="display:flex;align-items:center;gap:8px">
-                <div class="bt-progressbar" style="flex:1"><span id="fnImportProgFill" class="bt-progressfill" :style="{ width: fnStore.importProgPct + '%' }"></span></div>
-                <span id="fnImportProgPct" style="font-size:12px;font-weight:700;min-width:42px;text-align:right">{{ fnStore.importProgPct }}%</span>
-              </div>
-              <div id="fnImportProgInfo" class="muted" style="font-size:12px;margin-top:6px">{{ fnStore.importProgInfo }}</div>
-            </div>
             <div class="fn-error" v-if="fnStore.fnStatus.error">{{ fnStore.fnStatus.error }}</div>
             <div class="fn-split-empty" v-if="!fnStore.fnStatus.configured">尚未配置飞牛音乐账号：请点击右上角“配置账号”完成登录。</div>
             <div id="fnSplitList" class="fn-split-list">
