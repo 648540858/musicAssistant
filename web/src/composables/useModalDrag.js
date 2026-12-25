@@ -100,8 +100,12 @@ function modalScrollChain(e) {
   let el = e.target
   let scrollable = false
   while (el && el !== document.body) {
-    const oy = getComputedStyle(el).overflowY
-    if (oy === 'auto' || oy === 'scroll') { scrollable = true; break }
+    const cs = getComputedStyle(el)
+    const oy = cs.overflowY
+    const ox = cs.overflowX
+    const canScrollY = (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1
+    const canScrollX = (ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 1
+    if (canScrollY || canScrollX) { scrollable = true; break }
     el = el.parentElement
   }
   if (!scrollable) e.preventDefault()

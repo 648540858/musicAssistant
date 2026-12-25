@@ -109,7 +109,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
 </script>
 
 <template>
-  <ModalShell :open="fnStore.managerOpen" title="飞牛音乐" overlay-class="modal" box-class="modal-full" @close="fnStore.managerOpen = false">
+  <ModalShell :open="fnStore.managerOpen" title="飞牛音乐" overlay-class="modal" box-class="modal-fixed modal-full" @close="fnStore.managerOpen = false">
     <template #body>
       <div v-if="fnStore.managerLoading" class="fn-manager-body"><div class="fn-loading"><span class="ma-spinner"></span> 加载飞牛音乐...</div></div>
       <div v-else-if="fnStore.managerError" class="fn-manager-body">
