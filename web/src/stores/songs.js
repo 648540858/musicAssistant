@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api, json } from '../api/client.js'
 import { setStatus } from '../composables/useToast.js'
+import { useFolderStore } from './folders.js'
 
 const PAGE_SIZE = 200
 
@@ -32,6 +33,8 @@ export const useSongsStore = defineStore('songs', () => {
     args.push('sort=' + encodeURIComponent(sort.value.field))
     args.push('dir=' + encodeURIComponent(sort.value.dir))
     if (filter.value) args.push('filter=' + encodeURIComponent(filter.value))
+    const folderFilter = useFolderStore().filter
+    if (folderFilter) args.push('folder=' + encodeURIComponent(folderFilter))
     args.push('limit=' + PAGE_SIZE)
     args.push('offset=' + offset)
     return args.join('&')
@@ -108,6 +111,8 @@ export const useSongsStore = defineStore('songs', () => {
     if (q) args.push('q=' + encodeURIComponent(q))
     if (artistKey.value) args.push('artist=' + encodeURIComponent(artistKey.value))
     if (filter.value) args.push('filter=' + encodeURIComponent(filter.value))
+    const folderFilter = useFolderStore().filter
+    if (folderFilter) args.push('folder=' + encodeURIComponent(folderFilter))
     try {
       const j = await json(await api('/api/songOffset?' + args.join('&')))
       if (typeof j.offset !== 'number' || j.offset < 0) {
