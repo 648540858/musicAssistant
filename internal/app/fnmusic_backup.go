@@ -48,15 +48,17 @@ type FnFavoritesBackup struct {
 // frontend can poll real progress while a favorites/playlists backup import
 // is in flight (resolving every track may trigger library scans and searches).
 type fnImportJobStatus struct {
-	Kind       string `json:"kind"`
-	Running    bool   `json:"running"`
-	Done       bool   `json:"done"`
-	Total      int    `json:"total"`
-	Processed  int    `json:"processed"`
-	Errors     int    `json:"errors"`
-	Current    string `json:"current,omitempty"`
-	StartedAt  int64  `json:"started_at,omitempty"`
-	FinishedAt int64  `json:"finished_at,omitempty"`
+	Kind       string         `json:"kind"`
+	Running    bool           `json:"running"`
+	Done       bool           `json:"done"`
+	Total      int            `json:"total"`
+	Processed  int            `json:"processed"`
+	Errors     int            `json:"errors"`
+	Current    string         `json:"current,omitempty"`
+	StartedAt  int64          `json:"started_at,omitempty"`
+	FinishedAt int64          `json:"finished_at,omitempty"`
+	Result     map[string]any `json:"result,omitempty"`
+	Error      string         `json:"error,omitempty"`
 }
 
 type fnImportJobManager struct {
@@ -96,6 +98,10 @@ func (m *fnImportJobManager) update(kind string, fn func(s *fnImportJobStatus)) 
 }
 
 func (m *fnImportJobManager) finish(kind string) {
+	m.finishWithResult(kind, nil, "")
+}
+
+func (m *fnImportJobManager) finishWithResult(kind string, result map[string]any, errMsg string) {
 	m.mu.Lock()
 	m.running[kind] = false
 	st := m.status[kind]
@@ -103,6 +109,8 @@ func (m *fnImportJobManager) finish(kind string) {
 	st.Done = true
 	st.FinishedAt = time.Now().Unix()
 	st.Current = ""
+	st.Result = result
+	st.Error = errMsg
 	m.status[kind] = st
 	m.mu.Unlock()
 }
@@ -373,13 +381,12 @@ func fnUniqueGUIDCount(list []string) int {
 	return n
 }
 
-func (s *FnMusicService) ImportPlaylists(backup FnPlaylistBackup) (FnPlaylistImportResult, error) {
-	result := FnPlaylistImportResult{TracksUnmatched: []string{}, Errors: []string{}}
+func (s *FnMusicService) preparePlaylistImport(backup FnPlaylistBackup) (int, error) {
 	if !s.IsConfigured() {
-		return result, errFnMusicNotConfigured
+		return 0, errFnMusicNotConfigured
 	}
 	if len(backup.Playlists) == 0 {
-		return result, errors.New("备份文件中没有歌单")
+		return 0, errors.New("备份文件中没有歌单")
 	}
 	total := 0
 	for _, item := range backup.Playlists {
@@ -387,10 +394,21 @@ func (s *FnMusicService) ImportPlaylists(backup FnPlaylistBackup) (FnPlaylistImp
 			total += len(item.Tracks)
 		}
 	}
-	if !fnImportJobs.begin("playlists", total) {
-		return result, errFnImportRunning
+	return total, nil
+}
+
+func fnPlaylistImportResultPayload(res FnPlaylistImportResult) map[string]any {
+	return map[string]any{
+		"ok":                true,
+		"playlists_created": res.PlaylistsCreated,
+		"tracks_added":      res.TracksAdded,
+		"tracks_unmatched":  res.TracksUnmatched,
+		"errors":            res.Errors,
 	}
-	defer fnImportJobs.finish("playlists")
+}
+
+func (s *FnMusicService) runPlaylistImport(backup FnPlaylistBackup) FnPlaylistImportResult {
+	result := FnPlaylistImportResult{TracksUnmatched: []string{}, Errors: []string{}}
 	for _, item := range backup.Playlists {
 		name := strings.TrimSpace(item.Name)
 		if name == "" {
@@ -433,17 +451,63 @@ func (s *FnMusicService) ImportPlaylists(backup FnPlaylistBackup) (FnPlaylistImp
 			}
 		}
 	}
+	return result
+}
+
+// StartImportPlaylists reserves the playlists import slot synchronously and
+// performs the slow track resolution in the background so the HTTP request
+// returns immediately (avoiding gateway 504s). Poll /api/fnmusic/import/progress.
+func (s *FnMusicService) StartImportPlaylists(backup FnPlaylistBackup) error {
+	total, err := s.preparePlaylistImport(backup)
+	if err != nil {
+		return err
+	}
+	if !fnImportJobs.begin("playlists", total) {
+		return errFnImportRunning
+	}
+	go func() {
+		res := s.runPlaylistImport(backup)
+		fnImportJobs.finishWithResult("playlists", fnPlaylistImportResultPayload(res), "")
+	}()
+	return nil
+}
+
+func (s *FnMusicService) ImportPlaylists(backup FnPlaylistBackup) (FnPlaylistImportResult, error) {
+	result := FnPlaylistImportResult{TracksUnmatched: []string{}, Errors: []string{}}
+	total, err := s.preparePlaylistImport(backup)
+	if err != nil {
+		return result, err
+	}
+	if !fnImportJobs.begin("playlists", total) {
+		return result, errFnImportRunning
+	}
+	result = s.runPlaylistImport(backup)
+	fnImportJobs.finishWithResult("playlists", fnPlaylistImportResultPayload(result), "")
 	return result, nil
 }
 
-func (s *FnMusicService) ImportFavorites(backup FnFavoritesBackup) (FnFavoritesImportResult, error) {
-	result := FnFavoritesImportResult{Unmatched: []string{}, Errors: []string{}}
+func (s *FnMusicService) prepareFavoritesImport(backup FnFavoritesBackup) (int, error) {
 	if !s.IsConfigured() {
-		return result, errFnMusicNotConfigured
+		return 0, errFnMusicNotConfigured
 	}
 	if len(backup.Favorites) == 0 {
-		return result, errors.New("备份文件中没有收藏歌曲")
+		return 0, errors.New("备份文件中没有收藏歌曲")
 	}
+	return len(backup.Favorites), nil
+}
+
+func fnFavoritesImportResultPayload(res FnFavoritesImportResult) map[string]any {
+	return map[string]any{
+		"ok":              true,
+		"added":           res.Added,
+		"skipped_already": res.SkippedAlready,
+		"unmatched":       res.Unmatched,
+		"errors":          res.Errors,
+	}
+}
+
+func (s *FnMusicService) runFavoritesImport(backup FnFavoritesBackup) FnFavoritesImportResult {
+	result := FnFavoritesImportResult{Unmatched: []string{}, Errors: []string{}}
 	existing := map[string]bool{}
 	if items, err := s.Favorites(true); err == nil {
 		for _, it := range items {
@@ -452,10 +516,6 @@ func (s *FnMusicService) ImportFavorites(backup FnFavoritesBackup) (FnFavoritesI
 			}
 		}
 	}
-	if !fnImportJobs.begin("favorites", len(backup.Favorites)) {
-		return result, errFnImportRunning
-	}
-	defer fnImportJobs.finish("favorites")
 	for _, bt := range backup.Favorites {
 		label := fnBackupTrackLabel(bt)
 		// report advances the progress bar for every backup track, however it
@@ -492,5 +552,37 @@ func (s *FnMusicService) ImportFavorites(backup FnFavoritesBackup) (FnFavoritesI
 	if result.Added > 0 {
 		s.invalidateFavorites()
 	}
+	return result
+}
+
+// StartImportFavorites reserves the favorites import slot synchronously and
+// runs the slow resolution in the background so the HTTP request returns
+// immediately. Poll /api/fnmusic/import/progress for completion/result.
+func (s *FnMusicService) StartImportFavorites(backup FnFavoritesBackup) error {
+	total, err := s.prepareFavoritesImport(backup)
+	if err != nil {
+		return err
+	}
+	if !fnImportJobs.begin("favorites", total) {
+		return errFnImportRunning
+	}
+	go func() {
+		res := s.runFavoritesImport(backup)
+		fnImportJobs.finishWithResult("favorites", fnFavoritesImportResultPayload(res), "")
+	}()
+	return nil
+}
+
+func (s *FnMusicService) ImportFavorites(backup FnFavoritesBackup) (FnFavoritesImportResult, error) {
+	result := FnFavoritesImportResult{Unmatched: []string{}, Errors: []string{}}
+	total, err := s.prepareFavoritesImport(backup)
+	if err != nil {
+		return result, err
+	}
+	if !fnImportJobs.begin("favorites", total) {
+		return result, errFnImportRunning
+	}
+	result = s.runFavoritesImport(backup)
+	fnImportJobs.finishWithResult("favorites", fnFavoritesImportResultPayload(result), "")
 	return result, nil
 }

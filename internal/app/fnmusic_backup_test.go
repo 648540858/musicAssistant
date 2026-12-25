@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFnMusicBackupAndImport(t *testing.T) {
@@ -136,8 +137,12 @@ func TestFnMusicBackupHandlers(t *testing.T) {
 	req = httptest.NewRequest("POST", "/api/fnmusic/favorites/import", strings.NewReader(string(b)))
 	w = httptest.NewRecorder()
 	serveApp(a, w, req)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"added":1`) {
+	if w.Code != 202 || !strings.Contains(w.Body.String(), `"started":true`) {
 		t.Fatalf("favorites import status=%d body=%s", w.Code, w.Body.String())
+	}
+	body := waitFnImportProgressHTTP(t, a, "favorites")
+	if !strings.Contains(body, `"done":true`) || !strings.Contains(body, `"added":1`) {
+		t.Fatalf("favorites import result body=%s", body)
 	}
 
 	req = httptest.NewRequest("GET", "/api/fnmusic/playlists/export", nil)
@@ -164,9 +169,29 @@ func TestFnMusicBackupHandlers(t *testing.T) {
 	req = httptest.NewRequest("POST", "/api/fnmusic/playlists/import", strings.NewReader(string(b)))
 	w = httptest.NewRecorder()
 	serveApp(a, w, req)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"tracks_added":1`) {
+	if w.Code != 202 || !strings.Contains(w.Body.String(), `"started":true`) {
 		t.Fatalf("playlists import status=%d body=%s", w.Code, w.Body.String())
 	}
+	body = waitFnImportProgressHTTP(t, a, "playlists")
+	if !strings.Contains(body, `"done":true`) || !strings.Contains(body, `"tracks_added":1`) {
+		t.Fatalf("playlists import result body=%s", body)
+	}
+}
+
+func waitFnImportProgressHTTP(t *testing.T, a *App, kind string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		req := httptest.NewRequest("GET", "/api/fnmusic/import/progress?kind="+kind, nil)
+		w := httptest.NewRecorder()
+		serveApp(a, w, req)
+		if w.Code == 200 && strings.Contains(w.Body.String(), `"done":true`) {
+			return w.Body.String()
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s import did not finish in time", kind)
+	return ""
 }
 
 func TestFnFavoritesImportFallbackChain(t *testing.T) {
@@ -176,8 +201,8 @@ func TestFnFavoritesImportFallbackChain(t *testing.T) {
 	// Stale GUIDs as produced by a library re-scan: the GUID no longer
 	// resolves, so import must fall back to path, then artist+title matching.
 	backup := FnFavoritesBackup{
-		Format:    fnFavoritesBackupFormat,
-		Version:   1,
+		Format:  fnFavoritesBackupFormat,
+		Version: 1,
 		Favorites: []FnBackupTrack{
 			{GUID: "stale-1", Title: "晴天", Artist: "周杰伦", Path: "/vol1/music/a.flac"},
 			{GUID: "stale-2", Title: "海阔天空", Artist: "Beyond"},
@@ -235,8 +260,8 @@ func TestFnMusicImportProgress(t *testing.T) {
 	svc := newTestFnService(t, f, nil)
 
 	backup := FnFavoritesBackup{
-		Format:    fnFavoritesBackupFormat,
-		Version:   1,
+		Format:  fnFavoritesBackupFormat,
+		Version: 1,
 		Favorites: []FnBackupTrack{
 			{GUID: "g1", Title: "晴天", Artist: "周杰伦"},
 			{GUID: "g2", Title: "七里香", Artist: "周杰伦"},

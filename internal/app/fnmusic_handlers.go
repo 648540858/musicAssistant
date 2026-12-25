@@ -481,8 +481,7 @@ func fnmusicPlaylistsImportHandler(a *App, w http.ResponseWriter, req *http.Requ
 		sendError(w, 400, err.Error())
 		return
 	}
-	res, err := a.FnMusic.ImportPlaylists(backup)
-	if err != nil {
+	if err := a.FnMusic.StartImportPlaylists(backup); err != nil {
 		if errors.Is(err, errFnImportRunning) {
 			sendError(w, 409, err.Error())
 			return
@@ -490,13 +489,7 @@ func fnmusicPlaylistsImportHandler(a *App, w http.ResponseWriter, req *http.Requ
 		fnSendServiceError(w, err)
 		return
 	}
-	sendJson(w, 200, map[string]any{
-		"ok":                true,
-		"playlists_created": res.PlaylistsCreated,
-		"tracks_added":      res.TracksAdded,
-		"tracks_unmatched":  res.TracksUnmatched,
-		"errors":            res.Errors,
-	})
+	sendJson(w, 202, map[string]any{"ok": true, "started": true, "kind": "playlists"})
 }
 
 func fnmusicFavoritesExportHandler(a *App, w http.ResponseWriter, req *http.Request) {
@@ -537,8 +530,7 @@ func fnmusicFavoritesImportHandler(a *App, w http.ResponseWriter, req *http.Requ
 		sendError(w, 400, err.Error())
 		return
 	}
-	res, err := a.FnMusic.ImportFavorites(backup)
-	if err != nil {
+	if err := a.FnMusic.StartImportFavorites(backup); err != nil {
 		if errors.Is(err, errFnImportRunning) {
 			sendError(w, 409, err.Error())
 			return
@@ -546,18 +538,12 @@ func fnmusicFavoritesImportHandler(a *App, w http.ResponseWriter, req *http.Requ
 		fnSendServiceError(w, err)
 		return
 	}
-	sendJson(w, 200, map[string]any{
-		"ok":              true,
-		"added":           res.Added,
-		"skipped_already": res.SkippedAlready,
-		"unmatched":       res.Unmatched,
-		"errors":          res.Errors,
-	})
+	sendJson(w, 202, map[string]any{"ok": true, "started": true, "kind": "favorites"})
 }
 
 // fnmusicImportProgressHandler reports live progress for a favorites or
-// playlists backup import so the frontend can show a progress bar while the
-// (synchronous) import request is in flight.
+// playlists backup import so the frontend can show a progress bar while an
+// asynchronous import is running and read the final result when it finishes.
 func fnmusicImportProgressHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	kind := strings.TrimSpace(queryValue(req, "kind"))
 	if kind != "playlists" && kind != "favorites" {

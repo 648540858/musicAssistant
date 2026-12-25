@@ -99,7 +99,9 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   const fnRowBusy = ref({}) // 行级移出操作锁（trackGuid 或 fav path）
   const createPlBusy = ref(false)
   const deletePlBusy = ref(false)
-  const importBusy = ref(false)
+  const plImportBusy = ref(false)
+  const favImportBusy = ref(false)
+  const importBusy = computed(() => plImportBusy.value || favImportBusy.value)
   const exportBusy = ref('') // '' | 'all' | 'fav' | 'pl'
   const clearFavBusy = ref(false)
 
@@ -396,30 +398,12 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     }
   }
 
-  // ---- 导入进度轮询（原 fnStartImportProgress js:2812-2841 照抄，250ms）----
-  let importTimer = null
-  let importStopped = false
-  let importSeen = false
-  function startImportProgress(kind, label) {
+  // ---- 导入进度轮询：后端异步启动导入，前端 250ms 轮询进度并在 done 后读取结果 ----
+  function beginImportProgress(kind, label) {
     importProgVisible.value = true
     importProgLabel.value = label
     importProgPct.value = 0
     importProgInfo.value = label
-    importStopped = false
-    importSeen = false
-    const poll = async () => {
-      if (importStopped) return
-      try {
-        const st = await json(await api('/api/fnmusic/import/progress?kind=' + encodeURIComponent(kind)))
-        if (importStopped) return
-        if (st.running) { importSeen = true; updateImportBar(st) }
-        else if (st.done && importSeen) { updateImportBar(st); stopImportProgress(); return }
-        importTimer = setTimeout(poll, 250)
-      } catch {
-        if (!importStopped) importTimer = setTimeout(poll, 600)
-      }
-    }
-    poll()
   }
   function updateImportBar(st) {
     const pct = st.total > 0 ? Math.max(0, Math.min(100, Math.round(st.processed * 100 / st.total))) : 0
@@ -429,21 +413,36 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     if (st.current) txt += ' · ' + st.current
     importProgInfo.value = txt
   }
+  async function waitImportProgress(kind) {
+    for (;;) {
+      let st = null
+      try {
+        st = await json(await api('/api/fnmusic/import/progress?kind=' + encodeURIComponent(kind)))
+      } catch {
+        await new Promise((r) => setTimeout(r, 600))
+        continue
+      }
+      if (st && (st.running || st.done)) updateImportBar(st)
+      if (st && st.done) return st
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }
   function stopImportProgress() {
-    importStopped = true
-    if (importTimer) { clearTimeout(importTimer); importTimer = null }
     importProgVisible.value = false
   }
 
   // ---- 导入/导出（原 js:2843-2932 照抄）----
   async function importPlaylistsText(text) {
     if (importBusy.value) return
-    importBusy.value = true
+    plImportBusy.value = true
     plBackupMsg.value = '正在导入歌单备份...'
-    startImportProgress('playlists', '正在导入歌单备份...')
+    beginImportProgress('playlists', '正在导入歌单备份...')
     try {
-      const j = await fnApiJson('/api/fnmusic/playlists/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+      await fnApiJson('/api/fnmusic/playlists/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+      const st = await waitImportProgress('playlists')
       stopImportProgress()
+      if (st.error) throw new Error(st.error)
+      const j = st.result || {}
       let msg = '导入完成：新建 ' + (j.playlists_created || 0) + ' 个歌单，添加 ' + (j.tracks_added || 0) + ' 首歌曲'
       const un = j.tracks_unmatched || []
       const errs = j.errors || []
@@ -458,18 +457,21 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       plBackupMsg.value = '导入歌单失败: ' + msg
       toastShow('导入歌单失败: ' + msg)
     } finally {
-      importBusy.value = false
+      plImportBusy.value = false
     }
   }
 
   async function importFavoritesText(text) {
     if (importBusy.value) return
-    importBusy.value = true
+    favImportBusy.value = true
     favBackupMsg.value = '正在导入收藏备份...'
-    startImportProgress('favorites', '正在导入收藏备份...')
+    beginImportProgress('favorites', '正在导入收藏备份...')
     try {
-      const j = await fnApiJson('/api/fnmusic/favorites/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+      await fnApiJson('/api/fnmusic/favorites/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text })
+      const st = await waitImportProgress('favorites')
       stopImportProgress()
+      if (st.error) throw new Error(st.error)
+      const j = st.result || {}
       let msg = '收藏导入完成：新增 ' + (j.added || 0) + ' 首'
       if (j.skipped_already) msg += '，已存在跳过 ' + j.skipped_already + ' 首'
       const un = j.unmatched || []
@@ -485,7 +487,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       favBackupMsg.value = '导入失败: ' + msg
       toastShow('导入收藏失败: ' + msg)
     } finally {
-      importBusy.value = false
+      favImportBusy.value = false
     }
   }
 
@@ -637,14 +639,14 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     fnSelKind, fnSelGuid, fnPlDetailInfo, fnPlDetailTracks, fnPlDetailGuid,
     fnPlQuery, fnFavQuery, fnFavPage, fnPlDetailQuery, fnPlDetailPage,
     managerOpen, managerLoading, managerError, fnTracksLoading, fnRowBusy,
-    createPlBusy, deletePlBusy, importBusy, exportBusy, clearFavBusy,
+    createPlBusy, deletePlBusy, plImportBusy, favImportBusy, importBusy, exportBusy, clearFavBusy,
     configOpen, configLoading, configError, configUser, configPass, configUrl,
     configHasPassword, configLastError, configHint, configLoggingIn,
     importProgVisible, importProgLabel, importProgPct, importProgInfo, plBackupMsg, favBackupMsg,
     isFavorite, splitList, rightItems, rightTotal, rightPages, rightPageRows, rightMeta, FN_PAGE_SIZE,
     loadState, toggleFavorite, loadPlaylists, addToPlaylist, createPlaylist, deletePlaylist, clearFavorites,
     selectItem, loadPlaylistTracks, reloadManager, openView, openConfig, configLogin,
-    startImportProgress, stopImportProgress,
+    beginImportProgress, waitImportProgress, stopImportProgress,
     importPlaylistsText, importFavoritesText, exportPlaylistBackup, exportAllPlaylists, exportFavoritesBackup,
     playAllFromScope, removeFavorite, removeFromPlaylist, queuePushFromTrack,
     fnPathKey, fnTrackPlayPath, fnCoverUrl, fnDateStamp, fnDownloadJson, fnFilterTracks, fnApiJson,
