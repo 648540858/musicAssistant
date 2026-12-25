@@ -123,8 +123,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function close() {
     settingsOpen.value = false
-    settings.value = null
-    fnConfig.value = null
+    // 保留 settings/fnConfig 作为缓存，下次打开可立即渲染并后台刷新
   }
 
   function retry() { open() }
