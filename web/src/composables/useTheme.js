@@ -16,15 +16,13 @@ let trimSDKPromise = null
 let hostThemeBound = false
 
 // getTrimSDK()：惰性加载飞牛宿主 SDK（/trim-web-app.js，由 Go 服务托管）。
+// trim-web-app.js 是 ES 模块（export{TrimApp}），必须用 import() 加载；
+// 经典 <script src> 会抛 "Unexpected token 'export'"。失败时 resolve(null)，主题检测回退系统偏好。
 export function getTrimSDK() {
   if (trimSDKPromise) return trimSDKPromise
-  trimSDKPromise = new Promise((resolve) => {
-    const s = document.createElement('script')
-    s.src = base + '/trim-web-app.js'
-    s.onload = () => resolve(window.trimWebApp || window.TrimWebApp || null)
-    s.onerror = () => resolve(null)
-    document.head.appendChild(s)
-  })
+  trimSDKPromise = import(/* @vite-ignore */ base + '/trim-web-app.js')
+    .then((m) => new m.TrimApp())
+    .catch(() => null)
   return trimSDKPromise
 }
 
