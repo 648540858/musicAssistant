@@ -183,6 +183,28 @@ func fnmusicFavoriteToggleHandler(a *App, w http.ResponseWriter, req *http.Reque
 	})
 }
 
+func fnmusicFavoritesClearHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		sendError(w, 405, "method not allowed")
+		return
+	}
+	if a == nil || a.FnMusic == nil {
+		sendError(w, 500, "飞牛音乐服务未初始化")
+		return
+	}
+	cleared, failed, err := a.FnMusic.ClearFavorites()
+	if err != nil {
+		fnSendServiceError(w, err)
+		return
+	}
+	sendJson(w, 200, map[string]any{
+		"ok":      true,
+		"cleared": cleared,
+		"failed":  len(failed),
+		"errors":  failed,
+	})
+}
+
 func fnmusicPlaylistsHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	if a == nil || a.FnMusic == nil || !a.FnMusic.IsConfigured() {
 		sendJson(w, 200, map[string]any{"configured": false, "playlists": []FnPlaylistInfo{}})

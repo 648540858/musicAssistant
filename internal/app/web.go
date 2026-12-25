@@ -949,6 +949,8 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		fnmusicFavoriteToggleHandler(a, w, req, true)
 	case "/api/fnmusic/favorites/remove":
 		fnmusicFavoriteToggleHandler(a, w, req, false)
+	case "/api/fnmusic/favorites/clear":
+		fnmusicFavoritesClearHandler(a, w, req)
 	case "/api/fnmusic/playlists":
 		fnmusicPlaylistsHandler(a, w, req)
 	case "/api/fnmusic/playlists/create":

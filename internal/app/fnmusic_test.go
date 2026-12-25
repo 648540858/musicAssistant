@@ -775,6 +775,18 @@ func TestFnMusicHandlersSmoke(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("cover status=%d type=%s", w.Code, w.Header().Get("Content-Type"))
 	}
+	req = httptest.NewRequest("POST", "/api/fnmusic/favorites/clear", nil)
+	w = httptest.NewRecorder()
+	serveApp(a, w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"cleared":1`) {
+		t.Fatalf("favorites clear status=%d body=%s", w.Code, w.Body.String())
+	}
+	fake.mu.Lock()
+	stillFav := fake.favorites["g1"]
+	fake.mu.Unlock()
+	if stillFav {
+		t.Fatal("favorites clear did not remove favorite on fake server")
+	}
 }
 
 func TestFnMusicCurrentServerConfig(t *testing.T) {

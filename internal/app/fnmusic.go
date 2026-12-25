@@ -1408,6 +1408,29 @@ func (s *FnMusicService) SetFavorite(trackGUID string, on bool) error {
 	return nil
 }
 
+// ClearFavorites 清空飞牛音乐收藏（逐条移除，单条失败不阻断其余条目）。
+func (s *FnMusicService) ClearFavorites() (int, []string, error) {
+	items, err := s.Favorites(true)
+	if err != nil {
+		return 0, nil, err
+	}
+	cleared := 0
+	failed := make([]string, 0)
+	for _, it := range items {
+		guid := strings.TrimSpace(it.GUID)
+		if guid == "" {
+			continue
+		}
+		if err := s.SetFavorite(guid, false); err != nil {
+			failed = append(failed, guid+": "+err.Error())
+			continue
+		}
+		cleared++
+	}
+	s.invalidateFavorites()
+	return cleared, failed, nil
+}
+
 func (s *FnMusicService) fetchPlaylistTracksRaw(guid string) ([]fnTrackRaw, error) {
 	raw := []fnTrackRaw{}
 	for page := 1; page <= fnMaxPages; page++ {

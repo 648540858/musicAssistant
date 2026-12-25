@@ -7,6 +7,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, json, base } from '../api/client.js'
 import { showToast as toastShow } from '../composables/useToast.js'
+import { appConfirm, appAlert } from '../composables/useDialog.js'
 import { fmtBytes, fmtAudioTime } from '../utils/format.js'
 
 export const FN_PAGE_SIZE = 50
@@ -100,6 +101,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   const deletePlBusy = ref(false)
   const importBusy = ref(false)
   const exportBusy = ref('') // '' | 'all' | 'fav' | 'pl'
+  const clearFavBusy = ref(false)
 
   // ---- 配置弹窗 ----
   const configOpen = ref(false)
@@ -565,6 +567,34 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   }
 
   // ---- 歌单内移出 / 收藏移出（原 bindFnSectionDelegation js:2590-2638 照抄）----
+  async function clearFavorites() {
+    if (clearFavBusy.value) return
+    if (!fnFavItems.value.length) { toastShow('收藏列表为空'); return }
+    const ok = await appConfirm('确认清空全部飞牛音乐收藏？\n此操作会取消飞牛音乐账号中的全部收藏歌曲。', {
+      title: '清空收藏',
+      danger: true,
+      okText: '清空',
+    })
+    if (!ok) return
+    clearFavBusy.value = true
+    try {
+      const j = await fnApiJson('/api/fnmusic/favorites/clear', { method: 'POST' })
+      const failed = Number(j.failed || 0)
+      if (failed) {
+        appAlert('已清空 ' + Number(j.cleared || 0) + ' 首，' + failed + ' 首失败。\n' + (j.errors || []).slice(0, 5).join('\n'), { title: '清空收藏结果' })
+      } else {
+        toastShow('已清空 ' + Number(j.cleared || 0) + ' 首飞牛音乐收藏')
+      }
+      fnFavQuery.value = ''
+      fnFavPage.value = 0
+      await reloadManager()
+    } catch (e) {
+      toastShow('清空收藏失败: ' + String((e && e.message) || e))
+    } finally {
+      clearFavBusy.value = false
+    }
+  }
+
   async function removeFavorite(trackGuid, title) {
     const key = 'fav:' + String(trackGuid || '')
     if (fnRowBusy.value[key]) return
@@ -605,12 +635,12 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     fnSelKind, fnSelGuid, fnPlDetailInfo, fnPlDetailTracks, fnPlDetailGuid,
     fnPlQuery, fnFavQuery, fnFavPage, fnPlDetailQuery, fnPlDetailPage,
     managerOpen, managerLoading, managerError, fnTracksLoading, fnRowBusy,
-    createPlBusy, deletePlBusy, importBusy, exportBusy,
+    createPlBusy, deletePlBusy, importBusy, exportBusy, clearFavBusy,
     configOpen, configLoading, configError, configUser, configPass, configUrl,
     configHasPassword, configLastError, configHint, configLoggingIn,
     importProgVisible, importProgLabel, importProgPct, importProgInfo, plBackupMsg, favBackupMsg,
     isFavorite, splitList, rightItems, rightTotal, rightPages, rightPageRows, rightMeta, FN_PAGE_SIZE,
-    loadState, toggleFavorite, loadPlaylists, addToPlaylist, createPlaylist, deletePlaylist,
+    loadState, toggleFavorite, loadPlaylists, addToPlaylist, createPlaylist, deletePlaylist, clearFavorites,
     selectItem, loadPlaylistTracks, reloadManager, openView, openConfig, configLogin,
     startImportProgress, stopImportProgress,
     importPlaylistsText, importFavoritesText, exportPlaylistBackup, exportAllPlaylists, exportFavoritesBackup,
