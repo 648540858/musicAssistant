@@ -24,6 +24,7 @@ export function openAppDialog(opts) {
       prev(false)
     }
     dialogResolve = resolve
+    dialogState.open = true
     dialogState.mode = opts.mode || 'confirm'
     dialogState.title = opts.title || (opts.mode === 'alert' ? '提示' : '确认')
     dialogState.message = String(opts.message || '')
