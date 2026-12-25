@@ -49,6 +49,7 @@ export const useBatchTagStore = defineStore('batchTag', () => {
   const stopBtnHidden = ref(true)
   const stopping = ref(false) // 照抄 btStopBtn disabled+「正在停止...」
   const startDisabled = ref(false) // 照抄 start() 内 btn.disabled=true（请求期间）
+  const starting = ref(false) // start API 请求中
   const progressVisible = ref(false)
   const progressPct = ref(0)
   const progressText = ref('')
@@ -295,12 +296,16 @@ export const useBatchTagStore = defineStore('batchTag', () => {
       } else {
         checkInfoText.value = '共找到 ' + (j.total_missing || 0) + ' 首缺少所选标签的歌曲，本次处理 ' + (j.target || 0) + ' 首' + (limit.value === 0 ? '（全部）' : '')
       }
+      starting.value = false
       setRunningUI(true)
       setProgress(0, j.target || 0, '准备开始...')
       poll.stop()
       pollJob()
     } catch (e) {
+      starting.value = false
       jobFailed(String((e && e.message) || e))
+    } finally {
+      starting.value = false
     }
   }
 
@@ -344,7 +349,7 @@ export const useBatchTagStore = defineStore('batchTag', () => {
   return {
     open, selectedFields, scope, limit, overwrite, skipComplete,
     checkInfoCls, checkInfoText,
-    jobActive, stopBtnHidden, stopping, startDisabled, progressVisible, progressPct, progressText,
+    jobActive, stopBtnHidden, stopping, startDisabled, starting, progressVisible, progressPct, progressText,
     resultVisible, resultText, resultOk,
     openModal, closeModal, refreshCheck, start, stop, pollJob, checkExistingJob,
     renderBatchTagFilterInfo, currentListFilterSummary,

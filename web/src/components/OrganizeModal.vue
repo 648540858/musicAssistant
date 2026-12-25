@@ -52,8 +52,8 @@ const previewRest = computed(() => {
         执行前建议先点“预览整理”，目标文件已存在时会自动跳过；移动后可在“操作历史”中撤销。
       </div>
       <div style="margin:10px 0">
-        <button id="orgPreviewBtn" @click="store.previewPlan()">预览整理</button>
-        <button class="primary" id="orgApplyBtn" @click="store.applyPlan()">执行整理</button>
+        <button id="orgPreviewBtn" :disabled="store.previewLoading || store.applyRunning" :aria-busy="store.previewLoading" @click="store.previewPlan()"><span v-if="store.previewLoading" class="ma-spinner"></span> {{ store.previewLoading ? '预览中...' : '预览整理' }}</button>
+        <button class="primary" id="orgApplyBtn" :disabled="store.applyRunning || store.previewLoading" :aria-busy="store.applyRunning" @click="store.applyPlan()"><span v-if="store.applyRunning" class="ma-spinner"></span> {{ store.applyRunning ? '整理中...' : '执行整理' }}</button>
       </div>
 
       <div id="orgResult" class="items">

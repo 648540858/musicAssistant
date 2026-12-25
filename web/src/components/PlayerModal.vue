@@ -5,11 +5,13 @@
 // 歌词行点击跳时间、自动居中滚动（lyricScrollTick 驱动）、手动滚动暂停跟随（15s 规则）。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
+import { useFnMusicStore } from '../stores/fnmusic.js'
 import { raiseModalOverlay, resetDragOnShow } from '../composables/useModalDrag.js'
 import { fmtAudioTime } from '../utils/format.js'
 import { base } from '../api/client.js'
 
 const playerStore = usePlayerStore()
+const fnStore = useFnMusicStore()
 
 const lyricContainer = ref(null) // #playerLyrics 滚动容器
 const seekInput = ref(null) // #playerSeek range 元素（读取 DOM 计算滚动目标）
@@ -128,10 +130,11 @@ onBeforeUnmount(() => { /* 监听器由 store.init 绑定在 <audio> 上，组�
         <button class="player-min-btn" title="最小化到底部状态条" aria-label="最小化" @click="playerStore.minimize()"><i class="iconfont ri-arrow-down-line"></i></button>
         <div class="player-topbar">
           <button v-if="playerStore.hasScrape" @click="playerStore.scrapeIntoPlayer('all')"><i class="iconfont ri-magic-line"></i> 刮削</button>
-          <button v-if="playerStore.hasFn" class="fn-player-fav" :class="{ active: playerStore.fnIsFavorite(playerStore.data.path) }" title="收藏 / 取消收藏到飞牛音乐" @click="playerStore.fnToggleFavorite(playerStore.data.path)">
-            {{ playerStore.fnIsFavorite(playerStore.data.path) ? '♥ 已收藏' : '♡ 收藏' }}
+          <button v-if="playerStore.hasFn" class="fn-player-fav" :class="{ active: playerStore.fnIsFavorite(playerStore.data.path) }" :disabled="!!fnStore.fnFavBusy[playerStore.data.path]" :aria-busy="!!fnStore.fnFavBusy[playerStore.data.path]" title="收藏 / 取消收藏到飞牛音乐" @click="playerStore.fnToggleFavorite(playerStore.data.path)">
+            <span v-if="fnStore.fnFavBusy[playerStore.data.path]" class="ma-spinner"></span>
+            <template v-else>{{ playerStore.fnIsFavorite(playerStore.data.path) ? '♥ 已收藏' : '♡ 收藏' }}</template>
           </button>
-          <button class="player-delete-btn" title="删除当前音频文件" @click="playerStore.deleteCurrent()"><i class="iconfont ri-delete-bin-line"></i> 删除</button>
+          <button class="player-delete-btn" title="删除当前音频文件" :disabled="playerStore.deleteBusy" :aria-busy="playerStore.deleteBusy" @click="playerStore.deleteCurrent()"><span v-if="playerStore.deleteBusy" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i> {{ playerStore.deleteBusy ? '删除中...' : '删除' }}</button>
           <button v-if="playerStore.canSave" class="save-scrape" :disabled="playerStore.saveBusy" @click="playerStore.savePlayerData()">
             <span v-if="playerStore.saveBusy" class="ma-spinner"></span>
             <template v-else><i class="iconfont ri-save-line"></i> 保存</template>
@@ -161,14 +164,14 @@ onBeforeUnmount(() => { /* 监听器由 store.init 绑定在 <audio> 上，组�
               <div class="player-times"><span id="playerCur">{{ curLabel }}</span><span id="playerDur">{{ durLabel }}</span></div>
             </div>
             <div class="player-controls">
-              <button :disabled="!playerStore.prevPath" title="上一首" @click="playerStore.prevPath && playerStore.switchSong(playerStore.prevPath)"><i class="iconfont ri-skip-back-fill"></i></button>
+              <button :disabled="!playerStore.prevPath || !!playerStore.openingPath" :aria-busy="playerStore.openingPath === playerStore.prevPath" title="上一首" @click="playerStore.prevPath && playerStore.switchSong(playerStore.prevPath)"><span v-if="playerStore.openingPath === playerStore.prevPath" class="ma-spinner"></span><i v-else class="iconfont ri-skip-back-fill"></i></button>
               <button title="后退 10 秒" @click="playerStore.seekBy(-10)"><i class="iconfont ri-replay-10-line"></i></button>
-              <button class="play-btn" title="播放/暂停" :disabled="playerStore.loading" @click="playerStore.togglePlay()">
-                <span v-if="playerStore.loading" class="ma-spinner"></span>
+              <button class="play-btn" title="播放/暂停" :disabled="playerStore.loading || !!playerStore.openingPath" :aria-busy="playerStore.loading || !!playerStore.openingPath" @click="playerStore.togglePlay()">
+                <span v-if="playerStore.loading || !!playerStore.openingPath" class="ma-spinner"></span>
                 <i v-else :class="playerStore.paused ? 'iconfont ri-play-fill' : 'iconfont ri-pause-fill'"></i>
               </button>
               <button title="前进 10 秒" @click="playerStore.seekBy(10)"><i class="iconfont ri-forward-10-line"></i></button>
-              <button :disabled="!playerStore.nextPath" title="下一首" @click="playerStore.nextPath && playerStore.switchSong(playerStore.nextPath)"><i class="iconfont ri-skip-forward-fill"></i></button>
+              <button :disabled="!playerStore.nextPath || !!playerStore.openingPath" :aria-busy="playerStore.openingPath === playerStore.nextPath" title="下一首" @click="playerStore.nextPath && playerStore.switchSong(playerStore.nextPath)"><span v-if="playerStore.openingPath === playerStore.nextPath" class="ma-spinner"></span><i v-else class="iconfont ri-skip-forward-fill"></i></button>
               <span class="player-volume"><i class="iconfont ri-volume-up-line"></i>
                 <input type="range" id="playerVol" min="0" max="1" step="0.05" :value="playerStore.volume" @input="playerStore.setVolume($event.target.value)">
               </span>

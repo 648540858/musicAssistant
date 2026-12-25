@@ -73,8 +73,8 @@ const resultCls = computed(() => (store.resultOk ? 'ok' : 'warn'))
       <div id="btCheckInfo" :class="store.checkInfoCls" style="font-size:12px;margin-top:8px">{{ store.checkInfoText }}</div>
 
       <div class="modal-actions">
-        <button class="primary" id="btStartBtn" :disabled="store.startDisabled" @click="store.start()">开始增量补充</button>
-        <button class="danger" id="btStopBtn" :class="{ hidden: store.stopBtnHidden }" :disabled="store.stopping" @click="store.stop()">{{ store.stopping ? '正在停止...' : '停止' }}</button>
+        <button class="primary" id="btStartBtn" :disabled="store.startDisabled" :aria-busy="store.starting" @click="store.start()"><span v-if="store.starting" class="ma-spinner"></span> {{ store.starting ? '启动中...' : '开始增量补充' }}</button>
+        <button class="danger" id="btStopBtn" :class="{ hidden: store.stopBtnHidden }" :disabled="store.stopping" :aria-busy="store.stopping" @click="store.stop()"><span v-if="store.stopping" class="ma-spinner"></span> {{ store.stopping ? '正在停止...' : '停止' }}</button>
       </div>
 
       <div id="btProgressWrap" class="bt-progress-wrap" :class="{ hidden: !store.progressVisible }">

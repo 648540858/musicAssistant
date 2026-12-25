@@ -11,7 +11,7 @@ const fnStore = useFnMusicStore()
 <template>
   <ModalShell :open="fnStore.configOpen" title="飞牛音乐配置" overlay-class="modal" @close="fnStore.configOpen = false">
     <template #body>
-      <div v-if="fnStore.configLoading" class="fn-loading">加载配置...</div>
+      <div v-if="fnStore.configLoading" class="fn-loading"><span class="ma-spinner"></span> 加载配置...</div>
       <div v-else-if="fnStore.configError" class="fn-error">{{ fnStore.configError }}</div>
       <div v-else class="fn-config-form">
         <div class="fn-config-note"><strong>请配置飞牛音乐账户信息</strong></div>
@@ -21,7 +21,7 @@ const fnStore = useFnMusicStore()
         <label>密码<input id="fnCfgPass" type="password" v-model="fnStore.configPass" :placeholder="fnStore.configHasPassword ? '已保存，留空保持不变' : '请输入密码'"></label>
         <div class="fn-error" v-if="fnStore.configLastError">最近错误: {{ fnStore.configLastError }}</div>
         <div class="modal-actions">
-          <button id="fnCfgSaveBtn" class="primary" :disabled="fnStore.configLoggingIn" @click="fnStore.configLogin()"><i class="iconfont ri-save-line"></i> 登录</button>
+          <button id="fnCfgSaveBtn" class="primary" :disabled="fnStore.configLoggingIn" :aria-busy="fnStore.configLoggingIn" @click="fnStore.configLogin()"><span v-if="fnStore.configLoggingIn" class="ma-spinner"></span><i v-else class="iconfont ri-save-line"></i> {{ fnStore.configLoggingIn ? '登录中...' : '登录' }}</button>
           <span id="fnCfgHint" class="scrape-hint" v-if="fnStore.configHint">{{ fnStore.configHint }}</span>
         </div>
       </div>

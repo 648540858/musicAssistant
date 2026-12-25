@@ -8,8 +8,10 @@ import ModalShell from './ModalShell.vue'
 import Loading from './Loading.vue'
 import { useStatsStore, statMetaDefs, statPct, statBarColor, cntForStat } from '../stores/stats.js'
 import { fmtBytes } from '../utils/format.js'
+import { usePlayerStore } from '../stores/player.js'
 
 const store = useStatsStore()
+const playerStore = usePlayerStore()
 const emit = defineEmits(['play', 'edit'])
 
 // 概览数据（lastStatsData 存在时渲染）
@@ -111,8 +113,12 @@ onBeforeUnmount(() => {
   <ModalShell :open="store.statOpen" :title="store.modalTitle" @close="store.close()">
     <template #body>
       <!-- 概览加载/失败（原 openStats 的 loadingHtml / warn） -->
-      <template v-if="store.statsError">
+      <template v-if="store.statsLoading">
+        <Loading text="统计中..." />
+      </template>
+      <template v-else-if="store.statsError">
         <div class="warn">{{ store.statsError }}</div>
+        <div class="modal-actions"><button :disabled="store.statsLoading" :aria-busy="store.statsLoading" @click="store.openStats()"><span v-if="store.statsLoading" class="ma-spinner"></span> 重试</button></div>
       </template>
       <template v-else-if="!store.lastStatsData">
         <Loading text="统计中..." />
@@ -176,15 +182,15 @@ onBeforeUnmount(() => {
       <!-- 明细列表区（showStatsSongs/statLoadSongs 照抄） -->
       <template v-else>
         <div class="stat-list-head">
-          <button @click="store.backToOverview()"><i class="iconfont ri-arrow-left-line"></i> 返回统计</button>
+          <button :disabled="store.statsLoading" @click="store.backToOverview()"><span v-if="store.statsLoading" class="ma-spinner"></span><i v-else class="iconfont ri-arrow-left-line"></i> 返回统计</button>
           <div class="stat-list-title">{{ store.filterLabel }}</div>
           <span class="muted">{{ store.statListInfo }}</span>
-          <button title="重新加载当前页" @click="store.refreshList()"><i class="iconfont ri-refresh-line"></i> 刷新</button>
+          <button title="重新加载当前页" :disabled="store.statListLoading" :aria-busy="store.statListLoading" @click="store.refreshList()"><span v-if="store.statListLoading" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> 刷新</button>
         </div>
         <div class="hist-toolbar stat-pager">
-          <button type="button" :disabled="store.statListPage <= 1" @click="store.prevPage()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
+          <button type="button" :disabled="store.statListPage <= 1 || store.statListLoading" @click="store.prevPage()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
           <span class="muted" style="font-size:12px">{{ store.statPageInfo }}</span>
-          <button type="button" :disabled="store.statListPage >= store.totalPages" @click="store.nextPage()">下一页 <i class="iconfont ri-arrow-left-line fn-icon-flip"></i></button>
+          <button type="button" :disabled="store.statListPage >= store.totalPages || store.statListLoading" @click="store.nextPage()">下一页 <i class="iconfont ri-arrow-left-line fn-icon-flip"></i></button>
         </div>
         <div class="items">
           <Loading v-if="store.statListLoading" text="加载中..." />
@@ -197,7 +203,7 @@ onBeforeUnmount(() => {
                 <div class="stat-song-meta">{{ rowMeta(s) }}<br>{{ s.path || '' }}</div>
               </div>
               <div class="stat-song-actions">
-                <button @click="emit('play', s.path || '')"><i class="iconfont ri-play-fill"></i> 播放</button>
+                <button :disabled="playerStore.openingPath === (s.path || '')" :aria-busy="playerStore.openingPath === (s.path || '')" @click="emit('play', s.path || '')"><span v-if="playerStore.openingPath === (s.path || '')" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 播放</button>
                 <button @click="emit('edit', s.path || '')"><i class="iconfont ri-edit-line"></i> 编辑</button>
               </div>
             </div>

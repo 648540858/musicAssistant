@@ -55,9 +55,9 @@ function canUndo(o) { return !isUndone(o) && !isPermanent(o) }
     <template #body>
       <div class="hist-toolbar">
         <input class="hist-search" placeholder="搜索路径、操作类型、来源..." :value="store.query" @input="store.query = $event.target.value">
-        <button :disabled="store.loading" @click="store.loadHistory(true)"><i class="iconfont ri-refresh-line"></i> 刷新</button>
-        <button v-show="store.hasMore" :disabled="store.loading" @click="store.loadHistory(false)"><i class="iconfont ri-arrow-down-line"></i> 加载更多</button>
-        <button title="清空全部操作记录（回收站文件不受影响）" @click="store.historyClear()"><i class="iconfont ri-delete-bin-line"></i> 清空历史</button>
+        <button :disabled="store.loading" :aria-busy="store.loading" @click="store.loadHistory(true)"><span v-if="store.loading" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> 刷新</button>
+        <button v-show="store.hasMore" :disabled="store.loading" :aria-busy="store.loading" @click="store.loadHistory(false)"><span v-if="store.loading" class="ma-spinner"></span><i v-else class="iconfont ri-arrow-down-line"></i> 加载更多</button>
+        <button title="清空全部操作记录（回收站文件不受影响）" :disabled="store.clearing" :aria-busy="store.clearing" @click="store.historyClear()"><span v-if="store.clearing" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i> {{ store.clearing ? '清空中...' : '清空历史' }}</button>
       </div>
       <div class="hist-tabs">
         <button
@@ -100,7 +100,7 @@ function canUndo(o) { return !isUndone(o) && !isPermanent(o) }
             <span v-if="isUndone(o)" class="hist-state undone">已撤销</span>
             <span v-else-if="isPermanent(o)" class="hist-state permanent">永久删除（旧记录，不可恢复）</span>
             <span class="hist-source">来源: {{ o.source || '-' }}</span>
-            <button v-if="canUndo(o)" class="hist-undo-btn" @click="store.undoOp(o.id)"><i class="iconfont ri-refresh-line"></i> 撤销</button>
+            <button v-if="canUndo(o)" class="hist-undo-btn" :disabled="store.undoingId !== null" :aria-busy="store.undoingId === o.id" @click="store.undoOp(o.id)"><span v-if="store.undoingId === o.id" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> {{ store.undoingId === o.id ? '撤销中...' : '撤销' }}</button>
           </div>
           <div class="hist-path">{{ o.path || '-' }}<span v-if="o.new_path" class="arrow">→</span>{{ o.new_path || '' }}</div>
           <div v-if="changedFields(o).length" class="hist-chips">

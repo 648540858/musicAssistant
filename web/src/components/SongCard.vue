@@ -9,6 +9,7 @@ import { appConfirm, appAlert } from '../composables/useDialog.js'
 import { useSongsStore } from '../stores/songs.js'
 import { useFnMusicStore } from '../stores/fnmusic.js'
 import { useEditStore } from '../stores/edit.js'
+import { usePlayerStore } from '../stores/player.js'
 
 const props = defineProps({
   song: { type: Object, required: true },
@@ -19,6 +20,8 @@ const emit = defineEmits(['select', 'play', 'edit'])
 const songsStore = useSongsStore()
 const fnStore = useFnMusicStore()
 const editStore = useEditStore()
+const playerStore = usePlayerStore()
+const deleting = ref(false)
 
 const path = computed(() => props.song.path || '')
 // 飞牛收藏状态（原 fnIsFavorite / refreshFnFavoriteUI 更新 .fn-fav-btn）
@@ -67,7 +70,7 @@ function onAddPlaylist() {
 // 移入回收站（原 deleteCurrentSong js:4426）
 async function onDelete() {
   const p = path.value
-  if (!p) return
+  if (!p || deleting.value) return
   const name = props.song.title || p
   songsStore.selectSong(p, false)
   const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', {
@@ -76,6 +79,7 @@ async function onDelete() {
   })
   if (!ok) return
   const focusPath = songsStore.pickSelectionBeforeDelete([p])
+  deleting.value = true
   setStatus('正在移入回收站...')
   try {
     const r = await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' })
@@ -89,6 +93,8 @@ async function onDelete() {
     const msg = String((e && e.message) || e)
     setStatus('删除失败: ' + msg)
     appAlert('删除失败: ' + msg)
+  } finally {
+    deleting.value = false
   }
 }
 </script>
@@ -104,7 +110,7 @@ async function onDelete() {
       <span class="fmt-pill">{{ fmtLabel }}</span>
       <span v-if="song.hasLyrics" class="lyrics-pill"><i class="iconfont ri-file-text-line"></i> 歌词</span>
       <span v-else class="lyrics-pill no-lyrics">无歌词</span>
-      <button class="cover-play-btn" type="button" title="播放" @click.stop="emit('play', song.path || '')"><i class="iconfont ri-play-fill"></i></button>
+      <button class="cover-play-btn" type="button" title="播放" :disabled="playerStore.openingPath === path" :aria-busy="playerStore.openingPath === path" @click.stop="emit('play', song.path || '')"><span v-if="playerStore.openingPath === path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i></button>
     </div>
     <div class="card-info">
       <div class="ti" :class="{ missing: !title }">{{ title || '(无标题)' }}</div>
@@ -113,11 +119,12 @@ async function onDelete() {
       <div class="yr" :class="{ missing: yearMissing }">{{ yearMissing ? '未知年份' : props.song.year }}</div>
       <div class="card-foot">
         <button class="card-icon-btn card-fav-btn fn-fav-btn" :class="{ active: favNow }" type="button"
-          :title="favNow ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click.stop="onToggleFav()"><i class="iconfont" :class="favNow ? 'ri-heart-fill' : 'ri-heart-line'"></i></button>
+          :disabled="!!fnStore.fnFavBusy[path]" :aria-busy="!!fnStore.fnFavBusy[path]"
+          :title="favNow ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click.stop="onToggleFav()"><span v-if="fnStore.fnFavBusy[path]" class="ma-spinner"></span><i v-else class="iconfont" :class="favNow ? 'ri-heart-fill' : 'ri-heart-line'"></i></button>
         <button class="card-icon-btn fn-addpl-btn" type="button" title="添加到飞牛歌单" @click.stop="onAddPlaylist()"><i class="iconfont ri-play-list-add-line"></i></button>
         <a class="download-btn" :href="downloadHref" :download="song.title || 'song'" title="下载原始音频文件"><i class="iconfont ri-download-2-line"></i></a>
         <button class="edit-btn" type="button" title="编辑" @click.stop="emit('edit', song.path || '')"><i class="iconfont ri-edit-line"></i></button>
-        <button class="edit-btn del-btn" type="button" title="移入回收站" @click.stop="onDelete()"><i class="iconfont ri-delete-bin-line"></i></button>
+        <button class="edit-btn del-btn" type="button" :disabled="deleting" :aria-busy="deleting" title="移入回收站" @click.stop="onDelete()"><span v-if="deleting" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i></button>
       </div>
     </div>
   </div>

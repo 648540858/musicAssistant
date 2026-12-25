@@ -12,10 +12,12 @@ import Loading from './Loading.vue'
 import { useEditStore, EDIT_FIELD_ROWS } from '../stores/edit.js'
 import { useSongsStore } from '../stores/songs.js'
 import { useFnMusicStore, fnCoverUrl } from '../stores/fnmusic.js'
+import { usePlayerStore } from '../stores/player.js'
 
 const editStore = useEditStore()
 const songsStore = useSongsStore()
 const fnStore = useFnMusicStore()
+const playerStore = usePlayerStore()
 
 // 封面加载状态（避免封面图片加载期间显示空白）
 const coverImgLoading = ref(false)
@@ -70,8 +72,8 @@ function pickerSongLabel() {
         <div class="edit-right">
           <div class="modal-actions fn-edit-actions">
             <button id="scrapeSuggestBtn" @click="editStore.scrapeIntoEdit()"><i class="iconfont ri-magic-line"></i> 刮削补充</button>
-            <button id="playPreviewBtn" @click="editStore.playPreview()"><i class="iconfont ri-play-fill"></i> 播放</button>
-            <button id="fnEditFavBtn" class="fn-fav-btn" :class="{ active: editStore.favActive }" :title="editStore.favActive ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click="editStore.fnToggleFavorite()"><span class="fn-heart">{{ editStore.favActive ? '♥' : '♡' }}</span> {{ editStore.favActive ? '已收藏到飞牛' : '收藏到飞牛' }}</button>
+            <button id="playPreviewBtn" :disabled="playerStore.openingPath === editStore.path" :aria-busy="playerStore.openingPath === editStore.path" @click="editStore.playPreview()"><span v-if="playerStore.openingPath === editStore.path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 播放</button>
+            <button id="fnEditFavBtn" class="fn-fav-btn" :class="{ active: editStore.favActive }" :disabled="!!fnStore.fnFavBusy[editStore.path]" :aria-busy="!!fnStore.fnFavBusy[editStore.path]" :title="editStore.favActive ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click="editStore.fnToggleFavorite()"><span v-if="fnStore.fnFavBusy[editStore.path]" class="ma-spinner"></span><template v-else><span class="fn-heart">{{ editStore.favActive ? '♥' : '♡' }}</span> {{ editStore.favActive ? '已收藏到飞牛' : '收藏到飞牛' }}</template></button>
             <button id="fnEditPlaylistBtn" class="fn-addpl-btn" @click="editStore.openPlaylistPicker()">+ 加入飞牛歌单</button>
             <span id="scrapeHint" class="scrape-hint">{{ editStore.scrapeHint }}</span>
           </div>
@@ -91,7 +93,7 @@ function pickerSongLabel() {
             <button type="button" class="edit-reset-btn" data-reset-field="coverUrl" title="重置为当前元数据" aria-label="重置封面URL为当前元数据" @click="editStore.resetField('coverUrl')"><i class="iconfont ri-rotate-ccw-line"></i></button>
           </div>
           <div class="modal-actions edit-bottom">
-            <button class="danger" id="deleteSongBtn" title="删除音频文件" @click="editStore.deleteSong()"><i class="iconfont ri-delete-bin-line"></i> 删除文件</button>
+            <button class="danger" id="deleteSongBtn" title="删除音频文件" :disabled="editStore.deleteBusy" :aria-busy="editStore.deleteBusy" @click="editStore.deleteSong()"><span v-if="editStore.deleteBusy" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i> {{ editStore.deleteBusy ? '删除中...' : '删除文件' }}</button>
             <span id="saveEditHint" class="scrape-hint">{{ editStore.saveHint }}</span>
             <span style="margin-left:auto"></span>
             <button id="closeEditBtn" @click="editStore.closeEdit()">取消</button>
@@ -115,7 +117,7 @@ function pickerSongLabel() {
         <template v-else>
           <div class="fn-pl-form">
             <input id="fnNewPlName2" v-model="editStore.pickerName" placeholder="新建歌单并添加" maxlength="100">
-            <button class="primary" id="fnCreatePlBtn2" :disabled="editStore.pickerCreating" @click="editStore.pickerCreateAndAdd()">新建并添加</button>
+            <button class="primary" id="fnCreatePlBtn2" :disabled="editStore.pickerCreating" :aria-busy="editStore.pickerCreating" @click="editStore.pickerCreateAndAdd()"><span v-if="editStore.pickerCreating" class="ma-spinner"></span> {{ editStore.pickerCreating ? '创建中...' : '新建并添加' }}</button>
           </div>
           <div class="fn-config-note" style="margin-bottom:8px">当前歌曲：{{ pickerSongLabel() }}</div>
           <div v-if="!editStore.pickerPlaylists.length" class="fn-empty">还没有歌单，可先在上方新建一个</div>

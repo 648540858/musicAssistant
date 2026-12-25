@@ -5,11 +5,13 @@
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import ModalShell from './ModalShell.vue'
 import { useDuplicatesStore } from '../stores/duplicates.js'
+import { usePlayerStore } from '../stores/player.js'
 import { fmtBytes, fmtAudioTime } from '../utils/format.js'
 
 const emit = defineEmits(['close', 'play'])
 
 const store = useDuplicatesStore()
+const playerStore = usePlayerStore()
 
 const FIELD_LABELS = ['标题', '歌手', '专辑', '年份', '曲目号', '碟号', '格式', '码率', '采样率', '位深', '大小', '时长']
 
@@ -229,13 +231,13 @@ function onPlay(path) {
           <div v-if="!store.summary" class="fn-empty" style="margin-top:10px">尚未检测</div>
           <template v-else>
             <div class="dup-toolbar">
-              <button class="primary" id="dupDetailBtn" title="查看重复歌曲与重复专辑明细" @click="store.loadDetailPage()"><i class="iconfont ri-eye-line"></i> 查看详情</button>
+              <button class="primary" id="dupDetailBtn" title="查看重复歌曲与重复专辑明细" :disabled="store.detailBusy" :aria-busy="store.detailBusy" @click="store.loadDetailPage()"><span v-if="store.detailBusy" class="ma-spinner"></span><i v-else class="iconfont ri-eye-line"></i> {{ store.detailBusy ? '加载中...' : '查看详情' }}</button>
               <button v-if="store.recommendedDelete" class="danger" id="dupDeleteAllBtn" title="将全部建议删除的重复文件批量移入回收站" :disabled="store.deleteAllBusy" @click="store.deleteAllFromSummary()">
                 <span v-if="store.deleteAllBusy" class="ma-spinner"></span>
                 <template v-else><i class="iconfont ri-delete-bin-line"></i></template>
                 {{ store.deleteAllBusy ? ' 正在移入...' : ' 移入回收站 (' + store.recommendedDelete + ')' }}
               </button>
-              <button id="dupRefreshBtn" title="重新检测" @click="store.refresh()"><i class="iconfont ri-refresh-line"></i> 刷新</button>
+              <button id="dupRefreshBtn" title="重新检测" :disabled="store.detecting" :aria-busy="store.detecting" @click="store.refresh()"><span v-if="store.detecting" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> {{ store.detecting ? '检测中...' : '刷新' }}</button>
               <span class="muted">已按「{{ store.priorityLabel(store.summary && store.summary.priority) }}」策略智能预选建议保留项</span>
             </div>
             <div v-if="!summaryHasGroups" class="fn-empty" style="margin-top:10px">没有检测到重复歌曲</div>
@@ -255,7 +257,7 @@ function onPlay(path) {
         <template v-else>
           <div class="dup-toolbar">
             <button id="dupBackBtn" title="回到统计概览" @click="store.backToSummary()"><i class="iconfont ri-arrow-left-line"></i> 返回统计</button>
-            <button id="dupRefreshBtn" title="重新检测" @click="store.refresh()"><i class="iconfont ri-refresh-line"></i> 刷新</button>
+            <button id="dupRefreshBtn" title="重新检测" :disabled="store.detecting" :aria-busy="store.detecting" @click="store.refresh()"><span v-if="store.detecting" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> {{ store.detecting ? '检测中...' : '刷新' }}</button>
             <span class="muted" id="dupPageInfo">已加载 {{ store.detailLoadedPages }} / {{ store.totalPages }} 页 · 共 {{ (store.detail && store.detail.total) || 0 }} 组（滚动到底部自动加载下一页）</span>
           </div>
           <div class="dup-toolbar">
@@ -297,7 +299,7 @@ function onPlay(path) {
                   </span>
                 </div>
               </div>
-              <button class="dup-play-btn" title="试听" @click.stop="onPlay(r.path)"><i class="iconfont ri-play-fill"></i> 试听</button>
+              <button class="dup-play-btn" title="试听" :disabled="playerStore.openingPath === r.path" :aria-busy="playerStore.openingPath === r.path" @click.stop="onPlay(r.path)"><span v-if="playerStore.openingPath === r.path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 试听</button>
               <button class="dup-del-btn" title="移入回收站" :disabled="store.deleteBusyPath === r.path" @click.stop="store.deleteOne(r.path)">
                 <span v-if="store.deleteBusyPath === r.path" class="ma-spinner"></span>
                 <template v-else><i class="iconfont ri-delete-bin-line"></i></template>

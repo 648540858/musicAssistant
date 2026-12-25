@@ -69,6 +69,7 @@ export function statFilterLabel(filter) {
 export const useStatsStore = defineStore('stats', () => {
   const lastStatsData = ref(null) // 原 lastStatsData：概览数据（供"返回统计"重渲染）
   const statsError = ref('') // 原 openStats catch 的 warn 文案
+  const statsLoading = ref(false)
   const statOpen = ref(false)
   const view = ref('overview') // 'overview' | 'list'（原同一 #modal 内切换两种渲染）
 
@@ -107,7 +108,9 @@ export const useStatsStore = defineStore('stats', () => {
 
   // openStats（照抄 web.go:6014）：GET /api/stats → lastStatsData；失败 → statsError
   async function openStats() {
+    if (statsLoading.value) return
     statOpen.value = true
+    statsLoading.value = true
     view.value = 'overview'
     statsError.value = ''
     statListError.value = ''
@@ -117,6 +120,8 @@ export const useStatsStore = defineStore('stats', () => {
       lastStatsData.value = j
     } catch (e) {
       statsError.value = '统计失败: ' + String((e && e.message) || e)
+    } finally {
+      statsLoading.value = false
     }
   }
 
@@ -155,6 +160,7 @@ export const useStatsStore = defineStore('stats', () => {
 
   // statLoadSongs（照抄 web.go:6185）：GET /api/statsSongs?<statListArgs>
   async function statLoadSongs() {
+    if (statListLoading.value) return
     statListLoading.value = true
     statListInfo.value = '加载中...'
     statListError.value = ''
@@ -198,7 +204,7 @@ export const useStatsStore = defineStore('stats', () => {
   }
 
   return {
-    lastStatsData, statsError, statOpen, view,
+    lastStatsData, statsError, statsLoading, statOpen, view,
     statListFilter, statListPage, statListPageSize, statListTotal,
     statListSongs, statListLoading, statListInfo, statPageInfo, statListError,
     filterLabel, modalTitle, totalPages,

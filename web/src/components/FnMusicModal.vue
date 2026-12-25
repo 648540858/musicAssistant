@@ -5,6 +5,7 @@
 
 import { ref } from 'vue'
 import ModalShell from './ModalShell.vue'
+import Loading from './Loading.vue'
 import { useFnMusicStore, fnCoverUrl, fnTrackPlayPath } from '../stores/fnmusic.js'
 import { fmtBytes, fmtAudioTime } from '../utils/format.js'
 import { usePlayerStore } from '../stores/player.js'
@@ -110,11 +111,11 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
 <template>
   <ModalShell :open="fnStore.managerOpen" title="飞牛音乐" overlay-class="modal" box-class="modal-full" @close="fnStore.managerOpen = false">
     <template #body>
-      <div v-if="fnStore.managerLoading" class="fn-manager-body"><div class="fn-loading">加载飞牛音乐...</div></div>
+      <div v-if="fnStore.managerLoading" class="fn-manager-body"><div class="fn-loading"><span class="ma-spinner"></span> 加载飞牛音乐...</div></div>
       <div v-else-if="fnStore.managerError" class="fn-manager-body">
         <div class="fn-error">{{ fnStore.managerError }}</div>
         <div class="modal-actions">
-          <button @click="fnStore.reloadManager()">重试</button>
+          <button :disabled="fnStore.managerLoading" :aria-busy="fnStore.managerLoading" @click="fnStore.reloadManager()"><span v-if="fnStore.managerLoading" class="ma-spinner"></span> 重试</button>
           <button @click="fnStore.openConfig()">配置账号</button>
         </div>
       </div>
@@ -124,7 +125,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
             <span class="fn-status-dot" :class="{ off: !fnStore.fnStatus.configured }"></span>{{ headText() }}
           </div>
           <div class="fn-head-actions">
-            <button id="fnRefreshFnBtn" title="刷新歌单与收藏列表" @click="fnStore.reloadManager()"><i class="iconfont ri-refresh-line"></i> 刷新</button>
+            <button id="fnRefreshFnBtn" title="刷新歌单与收藏列表" :disabled="fnStore.managerLoading" :aria-busy="fnStore.managerLoading" @click="fnStore.reloadManager()"><span v-if="fnStore.managerLoading" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> 刷新</button>
             <button id="fnCfgBtn" @click="fnStore.openConfig()">配置账号</button>
           </div>
         </div>
@@ -141,9 +142,9 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
           <!-- 左侧：收藏置顶 + 歌单列表 -->
           <div class="fn-split-left">
             <div class="fn-left-actions">
-              <button type="button" id="fnLeftNewPlBtn" class="iconbtn" title="新建歌单" @click="openNewPlaylistPrompt()"><i class="iconfont ri-play-list-add-line"></i></button>
-              <button type="button" id="fnLeftExportAllBtn" class="iconbtn" title="导出全部歌单备份" @click="fnStore.exportAllPlaylists()"><i class="iconfont ri-download-2-line"></i></button>
-              <button type="button" id="fnLeftImportPlBtn" class="iconbtn" title="从备份 JSON 导入歌单" @click="openFilePicker('pl')"><i class="iconfont ri-upload-2-line"></i></button>
+              <button type="button" id="fnLeftNewPlBtn" class="iconbtn" title="新建歌单" :disabled="fnStore.createPlBusy" @click="openNewPlaylistPrompt()"><i class="iconfont ri-play-list-add-line"></i></button>
+              <button type="button" id="fnLeftExportAllBtn" class="iconbtn" title="导出全部歌单备份" :disabled="!!fnStore.exportBusy" :aria-busy="fnStore.exportBusy==='all'" @click="fnStore.exportAllPlaylists()"><span v-if="fnStore.exportBusy==='all'" class="ma-spinner"></span><i v-else class="iconfont ri-download-2-line"></i></button>
+              <button type="button" id="fnLeftImportPlBtn" class="iconbtn" title="从备份 JSON 导入歌单" :disabled="fnStore.importBusy" :aria-busy="fnStore.importBusy" @click="openFilePicker('pl')"><span v-if="fnStore.importBusy" class="ma-spinner"></span><i v-else class="iconfont ri-upload-2-line"></i></button>
             </div>
             <div class="fn-left-search"><input id="fnPlSearch" v-model="fnStore.fnPlQuery" placeholder="搜索歌单名称"></div>
             <div class="fn-error" id="fnPlBackupMsg" v-show="fnStore.plBackupMsg">{{ fnStore.plBackupMsg }}</div>
@@ -155,7 +156,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
                 <i class="iconfont ri-heart-fill fn-split-icon"></i><span class="fn-split-name">收藏</span><span class="fn-split-count">{{ fnStore.fnFavItems.length }}</span>
               </button>
               <button v-for="pl in fnStore.splitList.slice(1)" :key="pl.guid" type="button" class="fn-split-item" :class="{ active: fnStore.fnSelKind === 'pl' && pl.guid === fnStore.fnSelGuid }" :title="pl.name" @click="fnStore.selectItem('pl', pl.guid)">
-                <i class="iconfont ri-music-2-fill fn-split-icon"></i><span class="fn-split-name">{{ pl.name }}</span><span class="fn-split-count">{{ pl.count }}</span>
+                <span v-if="fnStore.fnSelKind === 'pl' && pl.guid === fnStore.fnSelGuid && fnStore.fnTracksLoading" class="ma-spinner"></span><i v-else class="iconfont ri-music-2-fill fn-split-icon"></i><span class="fn-split-name">{{ pl.name }}</span><span class="fn-split-count">{{ pl.count }}</span>
               </button>
               <div class="fn-split-empty" v-if="!fnStore.splitList.length || (fnStore.fnStatus.configured && fnStore.fnPlQuery && !fnStore.splitList.slice(1).length)">
                 {{ fnStore.fnStatus.configured ? (fnStore.fnPlQuery ? ('没有匹配“' + fnStore.fnPlQuery + '”的歌单') : '还没有歌单，可点击上方“新建歌单”图标') : '暂无歌单列表' }}
@@ -177,16 +178,17 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
                 </div>
               </div>
               <div class="fn-split-right-tools" id="fnSplitRightTools">
-                <button type="button" id="fnRightPlayAllBtn" :data-fn-playall="fnStore.fnSelKind === 'fav' ? 'fav' : 'pl'" :title="fnStore.fnSelKind === 'fav' ? '将收藏歌曲加入右侧播放列表并播放第一首' : '将歌单歌曲加入右侧播放列表并播放第一首'" @click="fnStore.playAllFromScope(fnStore.fnSelKind === 'fav' ? 'fav' : 'pl')"><i class="iconfont ri-play-fill"></i> 播放全部</button>
-                <button v-if="fnStore.fnSelKind === 'fav'" type="button" id="fnRightExportBtn" class="iconbtn" title="导出收藏列表备份" @click="fnStore.exportFavoritesBackup()"><i class="iconfont ri-download-2-line"></i></button>
-                <button v-if="fnStore.fnSelKind === 'fav'" type="button" id="fnRightImportBtn" class="iconbtn" title="从备份 JSON 导入收藏" @click="openFilePicker('fav')"><i class="iconfont ri-upload-2-line"></i></button>
-                <button v-else type="button" id="fnRightExportBtn" class="iconbtn" title="导出该歌单" @click="fnStore.exportPlaylistBackup(fnStore.fnSelGuid, String(fnStore.fnPlDetailInfo.name || ''))"><i class="iconfont ri-download-2-line"></i></button>
-                <button v-if="fnStore.fnSelKind === 'pl'" type="button" id="fnRightDelBtn" class="danger iconbtn" title="删除该歌单" @click="onDeletePlaylist()"><i class="iconfont ri-delete-bin-line"></i></button>
+                <button type="button" id="fnRightPlayAllBtn" :data-fn-playall="fnStore.fnSelKind === 'fav' ? 'fav' : 'pl'" :title="fnStore.fnSelKind === 'fav' ? '将收藏歌曲加入右侧播放列表并播放第一首' : '将歌单歌曲加入右侧播放列表并播放第一首'" :disabled="!!playerStore.openingPath" :aria-busy="!!playerStore.openingPath" @click="fnStore.playAllFromScope(fnStore.fnSelKind === 'fav' ? 'fav' : 'pl')"><span v-if="playerStore.openingPath" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 播放全部</button>
+                <button v-if="fnStore.fnSelKind === 'fav'" type="button" id="fnRightExportBtn" class="iconbtn" title="导出收藏列表备份" :disabled="!!fnStore.exportBusy" :aria-busy="fnStore.exportBusy==='fav'" @click="fnStore.exportFavoritesBackup()"><span v-if="fnStore.exportBusy==='fav'" class="ma-spinner"></span><i v-else class="iconfont ri-download-2-line"></i></button>
+                <button v-if="fnStore.fnSelKind === 'fav'" type="button" id="fnRightImportBtn" class="iconbtn" title="从备份 JSON 导入收藏" :disabled="fnStore.importBusy" :aria-busy="fnStore.importBusy" @click="openFilePicker('fav')"><span v-if="fnStore.importBusy" class="ma-spinner"></span><i v-else class="iconfont ri-upload-2-line"></i></button>
+                <button v-else type="button" id="fnRightExportBtn" class="iconbtn" title="导出该歌单" :disabled="!!fnStore.exportBusy" :aria-busy="fnStore.exportBusy==='pl'" @click="fnStore.exportPlaylistBackup(fnStore.fnSelGuid, String(fnStore.fnPlDetailInfo.name || ''))"><span v-if="fnStore.exportBusy==='pl'" class="ma-spinner"></span><i v-else class="iconfont ri-download-2-line"></i></button>
+                <button v-if="fnStore.fnSelKind === 'pl'" type="button" id="fnRightDelBtn" class="danger iconbtn" title="删除该歌单" :disabled="fnStore.deletePlBusy" :aria-busy="fnStore.deletePlBusy" @click="onDeletePlaylist()"><span v-if="fnStore.deletePlBusy" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i></button>
               </div>
             </div>
             <div class="fn-split-search"><div class="fn-pl-form"><input id="fnRightSearch" :value="fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery" placeholder="搜索歌名 / 歌手 / 专辑" @input="onRightSearch($event.target.value)"></div></div>
             <div class="fn-split-right-body" id="fnRightListBody">
-              <div class="fn-empty" v-if="!fnStore.rightTotal">
+              <Loading v-if="fnStore.fnTracksLoading && fnStore.fnSelKind === 'pl'" text="加载歌曲..." />
+              <div class="fn-empty" v-else-if="!fnStore.rightTotal">
                 {{ (fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery)
                   ? ('没有匹配“' + (fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery) + '”的' + (fnStore.fnSelKind === 'fav' ? '收藏歌曲' : '歌曲'))
                   : (fnStore.fnSelKind === 'fav' ? '还没有收藏歌曲，可在歌曲卡片上点击 ♡ 收藏到飞牛音乐' : '歌单里还没有歌曲，可在歌曲卡片或编辑页点击“+ 歌单”添加') }}
@@ -208,17 +210,17 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
                   <span class="fn-song-size">{{ rowSize(t) }}</span>
                   <span class="fn-song-fmt">{{ t.format || '—' }}</span>
                   <div class="fn-song-actions">
-                    <button type="button" class="fn-song-play-btn" title="播放" aria-label="播放" :disabled="!fnTrackPlayPath(t)" @click="onRowPlay(t)"><i class="iconfont ri-play-fill"></i></button>
-                    <button v-if="fnStore.fnSelKind === 'fav'" type="button" class="fn-song-rm-btn" title="移出收藏" aria-label="移出收藏" @click="onRemoveFavorite(t)"><i class="iconfont ri-delete-bin-line"></i></button>
-                    <button v-else type="button" class="fn-song-rm-btn" title="从歌单移出" aria-label="从歌单移出" @click="onRemoveFromPlaylist(t)"><i class="iconfont ri-delete-bin-line"></i></button>
+                    <button type="button" class="fn-song-play-btn" title="播放" aria-label="播放" :disabled="!fnTrackPlayPath(t) || playerStore.openingPath === fnTrackPlayPath(t)" :aria-busy="playerStore.openingPath === fnTrackPlayPath(t)" @click="onRowPlay(t)"><span v-if="playerStore.openingPath === fnTrackPlayPath(t)" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i></button>
+                    <button v-if="fnStore.fnSelKind === 'fav'" type="button" class="fn-song-rm-btn" title="移出收藏" aria-label="移出收藏" :disabled="!!fnStore.fnRowBusy['fav:' + (t.guid || '')]" :aria-busy="!!fnStore.fnRowBusy['fav:' + (t.guid || '')]" @click="onRemoveFavorite(t)"><span v-if="fnStore.fnRowBusy['fav:' + (t.guid || '')]" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i></button>
+                    <button v-else type="button" class="fn-song-rm-btn" title="从歌单移出" aria-label="从歌单移出" :disabled="!!fnStore.fnRowBusy['pl:' + (t.guid || '')]" :aria-busy="!!fnStore.fnRowBusy['pl:' + (t.guid || '')]" @click="onRemoveFromPlaylist(t)"><span v-if="fnStore.fnRowBusy['pl:' + (t.guid || '')]" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i></button>
                   </div>
                 </div>
                 <div class="fn-pager">
-                  <button type="button" id="fnFavPrevBtn" v-if="fnStore.fnSelKind === 'fav'" :disabled="fnStore.fnFavPage <= 0" @click="pagerPrev()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
-                  <button type="button" id="fnPlPrevBtn" v-else :disabled="fnStore.fnPlDetailPage <= 0" @click="pagerPrev()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
+                  <button type="button" id="fnFavPrevBtn" v-if="fnStore.fnSelKind === 'fav'" :disabled="fnStore.fnFavPage <= 0 || fnStore.fnTracksLoading" @click="pagerPrev()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
+                  <button type="button" id="fnPlPrevBtn" v-else :disabled="fnStore.fnPlDetailPage <= 0 || fnStore.fnTracksLoading" @click="pagerPrev()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
                   <span class="fn-pager-info">{{ fnStore.rightTotal ? ('第 ' + (fnStore.fnSelKind === 'fav' ? fnStore.fnFavPage : fnStore.fnPlDetailPage) + 1 + ' / ' + fnStore.rightPages + ' 页 · 显示 ' + ((fnStore.fnSelKind === 'fav' ? fnStore.fnFavPage : fnStore.fnPlDetailPage) * fnStore.FN_PAGE_SIZE + 1) + '-' + Math.min(fnStore.rightTotal, ((fnStore.fnSelKind === 'fav' ? fnStore.fnFavPage : fnStore.fnPlDetailPage) + 1) * fnStore.FN_PAGE_SIZE) + '，共 ' + fnStore.rightTotal + ' 首') : '暂无歌曲' }}</span>
-                  <button type="button" id="fnFavNextBtn" v-if="fnStore.fnSelKind === 'fav'" :disabled="fnStore.fnFavPage >= fnStore.rightPages - 1" @click="pagerNext()"><i class="iconfont ri-arrow-left-line fn-icon-flip"></i> 下一页</button>
-                  <button type="button" id="fnPlNextBtn" v-else :disabled="fnStore.fnPlDetailPage >= fnStore.rightPages - 1" @click="pagerNext()"><i class="iconfont ri-arrow-left-line fn-icon-flip"></i> 下一页</button>
+                  <button type="button" id="fnFavNextBtn" v-if="fnStore.fnSelKind === 'fav'" :disabled="fnStore.fnFavPage >= fnStore.rightPages - 1 || fnStore.fnTracksLoading" @click="pagerNext()"><i class="iconfont ri-arrow-left-line fn-icon-flip"></i> 下一页</button>
+                  <button type="button" id="fnPlNextBtn" v-else :disabled="fnStore.fnPlDetailPage >= fnStore.rightPages - 1 || fnStore.fnTracksLoading" @click="pagerNext()"><i class="iconfont ri-arrow-left-line fn-icon-flip"></i> 下一页</button>
                 </div>
               </div>
             </div>
@@ -231,7 +233,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
         <div class="fn-newpl-box">
           <div class="formrow"><span class="muted">歌单名称</span><input type="text" id="fnNewPlNameInput" v-model="newPlName" maxlength="100" placeholder="输入新歌单名称" autofocus></div>
           <div class="modal-actions">
-            <button class="primary" id="fnNewPlGoBtn" @click="createNewPlaylist()"><i class="iconfont ri-play-list-add-line"></i> 创建</button>
+            <button class="primary" id="fnNewPlGoBtn" :disabled="fnStore.createPlBusy" :aria-busy="fnStore.createPlBusy" @click="createNewPlaylist()"><span v-if="fnStore.createPlBusy" class="ma-spinner"></span><i v-else class="iconfont ri-play-list-add-line"></i> {{ fnStore.createPlBusy ? '创建中...' : '创建' }}</button>
             <button @click="newPlOpen = false">取消</button>
           </div>
         </div>

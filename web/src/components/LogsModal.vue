@@ -26,10 +26,10 @@ const infoText = computed(() => {
   <ModalShell :open="store.logOpen" title="运行日志" overlay-class="modal log-modal" @close="store.close()">
     <template #body>
       <div class="modal-actions" style="margin-top:0">
-        <button @click="store.loadLogs('app')">应用日志</button>
-        <button @click="store.loadLogs('scan')">扫描日志</button>
-        <button @click="store.loadLogs(store.currentLogType)">刷新</button>
-        <button @click="store.downloadLogs()">下载完整日志</button>
+        <button :disabled="store.logLoading" :aria-busy="store.logLoading && store.currentLogType==='app'" @click="store.loadLogs('app')"><span v-if="store.logLoading && store.currentLogType==='app'" class="ma-spinner"></span> 应用日志</button>
+        <button :disabled="store.logLoading" :aria-busy="store.logLoading && store.currentLogType==='scan'" @click="store.loadLogs('scan')"><span v-if="store.logLoading && store.currentLogType==='scan'" class="ma-spinner"></span> 扫描日志</button>
+        <button :disabled="store.logLoading" :aria-busy="store.logLoading" @click="store.loadLogs(store.currentLogType)"><span v-if="store.logLoading" class="ma-spinner"></span> 刷新</button>
+        <button :disabled="store.downloadBusy" :aria-busy="store.downloadBusy" @click="store.downloadLogs()"><span v-if="store.downloadBusy" class="ma-spinner"></span> {{ store.downloadBusy ? '下载中...' : '下载完整日志' }}</button>
       </div>
       <div class="muted" style="font-size:12px;margin:8px 0;word-break:break-all">{{ infoText }}</div>
       <div class="logview">

@@ -77,14 +77,14 @@ onBeforeUnmount(() => {
     <div class="folder-side-head">
       <span><i class="iconfont ri-folder-settings-line"></i> 文件浏览</span>
       <div class="folder-head-actions">
-        <button id="folderBackBtn" class="folder-back-btn" title="返回上一个位置" :disabled="folderStore.navStack.length === 0" @click="folderStore.goBack()"><i class="iconfont ri-arrow-left-line"></i> 返回</button>
+        <button id="folderBackBtn" class="folder-back-btn" title="返回上一个位置" :disabled="folderStore.navStack.length === 0 || folderStore.loading" :aria-busy="folderStore.loading" @click="folderStore.goBack()"><span v-if="folderStore.loading" class="ma-spinner"></span><i v-else class="iconfont ri-arrow-left-line"></i> 返回</button>
         <button id="folderCloseBtn" title="关闭" aria-label="关闭" @click="folderStore.closeSidebar()"><i class="iconfont ri-close-line"></i></button>
       </div>
     </div>
     <div id="folderBreadcrumb" class="folder-breadcrumb">
       <template v-for="(c, i) in folderStore.breadcrumbs" :key="c.path">
         <span v-if="i > 0" class="folder-crumb-sep">/</span>
-        <button class="folder-crumb" :class="{ current: i === folderStore.breadcrumbs.length - 1 }" :data-folder-path="c.path" :disabled="i === folderStore.breadcrumbs.length - 1" @click="onCrumbClick(c.path)">{{ c.name || '' }}</button>
+        <button class="folder-crumb" :class="{ current: i === folderStore.breadcrumbs.length - 1 }" :data-folder-path="c.path" :disabled="i === folderStore.breadcrumbs.length - 1 || folderStore.loading" @click="onCrumbClick(c.path)">{{ c.name || '' }}</button>
       </template>
     </div>
     <div id="folderList" ref="listRef" class="folder-list">

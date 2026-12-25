@@ -13,6 +13,7 @@ const emit = defineEmits(['batch', 'organize', 'tools', 'fn', 'stats', 'trash', 
 const store = useSongsStore()
 
 const scanRunning = ref(false)
+const cancelBusy = ref(false)
 const scanVisible = ref(false)
 const scanPhase = ref('')
 const scanPct = ref('')
@@ -104,19 +105,23 @@ function doScan() {
 
 // 原 cancelScan：取消文案三条照抄
 function cancelScan() {
+  if (cancelBusy.value) return
+  cancelBusy.value = true
   setStatus('正在取消扫描...')
   api('/api/scanCancel').then(json).then((j) => {
     if (!j.cancelling) setStatus('当前没有正在运行的扫描')
   }).catch((e) => {
     setStatus('取消扫描失败: ' + ((e && e.message) || e))
+  }).finally(() => {
+    cancelBusy.value = false
   })
 }
 </script>
 
 <template>
   <div class="toolbar">
-    <button id="scanBtn" type="button" title="增量扫描音乐库" :disabled="scanRunning" @click="doScan"><i class="iconfont ri-refresh-line"></i> 扫描更新</button>
-    <button id="cancelScanBtn" type="button" class="red" :class="{ hidden: !scanRunning }" title="取消当前扫描" @click="cancelScan">取消扫描</button>
+    <button id="scanBtn" type="button" title="增量扫描音乐库" :disabled="scanRunning" :aria-busy="scanRunning" @click="doScan"><span v-if="scanRunning" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> {{ scanRunning ? '扫描中...' : '扫描更新' }}</button>
+    <button id="cancelScanBtn" type="button" class="red" :class="{ hidden: !scanRunning }" :disabled="cancelBusy" :aria-busy="cancelBusy" title="取消当前扫描" @click="cancelScan"><span v-if="cancelBusy" class="ma-spinner"></span> {{ cancelBusy ? '取消中...' : '取消扫描' }}</button>
     <button id="batchBtn" type="button" title="按勾选的标签增量补充缺失字段" @click="emit('batch')"><i class="iconfont ri-price-tag-3-line"></i> 刮削元数据</button>
     <button id="organizeBtn" type="button" title="按模板整理目录" @click="emit('organize')"><i class="iconfont ri-folder-settings-line"></i> 整理归档</button>
     <button id="toolsBtn" type="button" title="检测重复歌曲与重复专辑" @click="emit('tools')"><i class="iconfont ri-file-copy-2-line"></i> 重复检测</button>

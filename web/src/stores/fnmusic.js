@@ -94,6 +94,12 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   const managerOpen = ref(false)
   const managerLoading = ref(false)
   const managerError = ref('')
+  const fnTracksLoading = ref(false) // 歌单歌曲加载中
+  const fnRowBusy = ref({}) // 行级移出操作锁（trackGuid 或 fav path）
+  const createPlBusy = ref(false)
+  const deletePlBusy = ref(false)
+  const importBusy = ref(false)
+  const exportBusy = ref('') // '' | 'all' | 'fav' | 'pl'
 
   // ---- 配置弹窗 ----
   const configOpen = ref(false)
@@ -237,6 +243,8 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   async function createPlaylist(name, addPath) {
     name = String(name || '').trim()
     if (!name) { toastShow('请输入歌单名称'); return null }
+    if (createPlBusy.value) return null
+    createPlBusy.value = true
     try {
       await fnApiJson('/api/fnmusic/playlists/create', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
@@ -254,10 +262,14 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     } catch (e) {
       toastShow('新建歌单失败: ' + String((e && e.message) || e))
       return null
+    } finally {
+      createPlBusy.value = false
     }
   }
 
   async function deletePlaylist(guid, name) {
+    if (deletePlBusy.value) return
+    deletePlBusy.value = true
     try {
       await fnApiJson('/api/fnmusic/playlists/delete', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ guid }),
@@ -266,6 +278,8 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       await reloadManager()
     } catch (e) {
       toastShow('删除歌单失败: ' + String((e && e.message) || e))
+    } finally {
+      deletePlBusy.value = false
     }
   }
 
@@ -289,6 +303,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   // ---- 歌单歌曲加载（原 fnLoadSelectedPlaylistTracks js:2543-2561：序号丢弃过期响应）----
   async function loadPlaylistTracks(guid) {
     if (!guid) { fnPlDetailTracks.value = []; renderRightPane(); return }
+    fnTracksLoading.value = true
     try {
       const j = await fnApiJson('/api/fnmusic/playlists/tracks?guid=' + encodeURIComponent(guid))
       if (fnSelKind.value !== 'pl' || fnSelGuid.value !== guid) return // 选择已切换，丢弃过期响应
@@ -298,6 +313,8 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     } catch (e) {
       if (fnSelKind.value !== 'pl' || fnSelGuid.value !== guid) return
       managerError.value = '加载歌单歌曲失败: ' + String((e && e.message) || e)
+    } finally {
+      fnTracksLoading.value = false
     }
   }
 
@@ -305,15 +322,16 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
 
   // ---- 管理器重载（原 fnReloadFnMusicManager js:2925-2932）----
   async function reloadManager() {
+    if (managerLoading.value) return
     managerOpen.value = true
     managerLoading.value = true
     managerError.value = ''
     try {
-      const [pj] = await Promise.all([loadPlaylists(true), loadState(true)])
-      managerLoading.value = false
+      await Promise.all([loadPlaylists(true), loadState(true)])
     } catch (e) {
-      managerLoading.value = false
       managerError.value = '加载飞牛音乐失败: ' + String((e && e.message) || e)
+    } finally {
+      managerLoading.value = false
     }
   }
 
@@ -349,6 +367,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   }
 
   async function configLogin() {
+    if (configLoggingIn.value) return
     const user = String(configUser.value || '').trim()
     if (!user) { toastShow('请输入账号'); return }
     configLoggingIn.value = true
@@ -357,7 +376,6 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       const j = await fnApiJson('/api/fnmusic/config', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: user, password: configPass.value }),
       })
-      configLoggingIn.value = false
       if (!j.ok) {
         const msg = (j && j.error) || '登录失败'
         configHint.value = msg
@@ -368,10 +386,11 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       await loadState(true)
       await reloadManager()
     } catch (e) {
-      configLoggingIn.value = false
       const msg = String((e && e.message) || e)
       configHint.value = msg
       toastShow('保存配置失败: ' + msg)
+    } finally {
+      configLoggingIn.value = false
     }
   }
 
@@ -416,6 +435,8 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
 
   // ---- 导入/导出（原 js:2843-2932 照抄）----
   async function importPlaylistsText(text) {
+    if (importBusy.value) return
+    importBusy.value = true
     plBackupMsg.value = '正在导入歌单备份...'
     startImportProgress('playlists', '正在导入歌单备份...')
     try {
@@ -434,10 +455,14 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       const msg = String((e && e.message) || e)
       plBackupMsg.value = '导入歌单失败: ' + msg
       toastShow('导入歌单失败: ' + msg)
+    } finally {
+      importBusy.value = false
     }
   }
 
   async function importFavoritesText(text) {
+    if (importBusy.value) return
+    importBusy.value = true
     favBackupMsg.value = '正在导入收藏备份...'
     startImportProgress('favorites', '正在导入收藏备份...')
     try {
@@ -457,11 +482,14 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       const msg = String((e && e.message) || e)
       favBackupMsg.value = '导入失败: ' + msg
       toastShow('导入收藏失败: ' + msg)
+    } finally {
+      importBusy.value = false
     }
   }
 
   async function exportPlaylistBackup(guid, name) {
-    if (!guid) return
+    if (!guid || exportBusy.value) return
+    exportBusy.value = 'pl'
     try {
       const j = await fnApiJson('/api/fnmusic/playlists/export?guid=' + encodeURIComponent(guid))
       const safe = String(name || 'playlist').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_').trim() || 'playlist'
@@ -469,26 +497,36 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       toastShow('歌单《' + (name || '') + '》已导出')
     } catch (e) {
       toastShow('导出歌单失败: ' + String((e && e.message) || e))
+    } finally {
+      exportBusy.value = ''
     }
   }
 
   async function exportAllPlaylists() {
+    if (exportBusy.value) return
+    exportBusy.value = 'all'
     try {
       const j = await fnApiJson('/api/fnmusic/playlists/export')
       fnDownloadJson('fnmusic-playlists-backup-' + fnDateStamp() + '.json', j)
       toastShow('全部歌单已导出')
     } catch (e) {
       toastShow('导出歌单失败: ' + String((e && e.message) || e))
+    } finally {
+      exportBusy.value = ''
     }
   }
 
   async function exportFavoritesBackup() {
+    if (exportBusy.value) return
+    exportBusy.value = 'fav'
     try {
       const j = await fnApiJson('/api/fnmusic/favorites/export')
       fnDownloadJson('fnmusic-favorites-backup-' + fnDateStamp() + '.json', j)
       toastShow('收藏列表已导出')
     } catch (e) {
       toastShow('导出收藏列表失败: ' + String((e && e.message) || e))
+    } finally {
+      exportBusy.value = ''
     }
   }
 
@@ -528,6 +566,9 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
 
   // ---- 歌单内移出 / 收藏移出（原 bindFnSectionDelegation js:2590-2638 照抄）----
   async function removeFavorite(trackGuid, title) {
+    const key = 'fav:' + String(trackGuid || '')
+    if (fnRowBusy.value[key]) return
+    fnRowBusy.value[key] = true
     try {
       await fnApiJson('/api/fnmusic/favorites/remove', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trackGuid }),
@@ -536,11 +577,16 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       await reloadManager()
     } catch (e) {
       toastShow('移出收藏失败: ' + String((e && e.message) || e))
+    } finally {
+      delete fnRowBusy.value[key]
     }
   }
 
   async function removeFromPlaylist(trackGuid) {
     if (!fnPlDetailGuid.value) return
+    const key = 'pl:' + String(trackGuid || '')
+    if (fnRowBusy.value[key]) return
+    fnRowBusy.value[key] = true
     try {
       await fnApiJson('/api/fnmusic/playlists/tracks/remove', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ guid: fnPlDetailGuid.value, trackGUIDs: [trackGuid] }),
@@ -549,6 +595,8 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
       await loadPlaylistTracks(fnPlDetailGuid.value)
     } catch (e) {
       toastShow('移出失败: ' + String((e && e.message) || e))
+    } finally {
+      delete fnRowBusy.value[key]
     }
   }
 
@@ -556,7 +604,8 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     fnStatus, fnFavPaths, fnFavItems, fnFavBusy, fnPlaylistsCache,
     fnSelKind, fnSelGuid, fnPlDetailInfo, fnPlDetailTracks, fnPlDetailGuid,
     fnPlQuery, fnFavQuery, fnFavPage, fnPlDetailQuery, fnPlDetailPage,
-    managerOpen, managerLoading, managerError,
+    managerOpen, managerLoading, managerError, fnTracksLoading, fnRowBusy,
+    createPlBusy, deletePlBusy, importBusy, exportBusy,
     configOpen, configLoading, configError, configUser, configPass, configUrl,
     configHasPassword, configLastError, configHint, configLoggingIn,
     importProgVisible, importProgLabel, importProgPct, importProgInfo, plBackupMsg, favBackupMsg,

@@ -63,14 +63,14 @@ function onRestore(path) { trashStore.restore([path]) }
       <div class="trash-sticky">
         <div class="hist-toolbar">
           <input id="trashSearch" class="hist-search" placeholder="搜索文件名 / 原路径..." v-model="trashStore.query" @input="onSearchInput()" @keydown="onSearchKeydown($event)">
-          <button id="trashRestoreAllBtn" @click="trashStore.restoreAll()"><i class="iconfont ri-rotate-ccw-line"></i> 全部恢复</button>
-          <button id="trashEmptyBtn" class="danger" @click="trashStore.empty()"><i class="iconfont ri-delete-bin-line"></i> 清空回收站</button>
-          <button id="trashRefreshBtn" @click="trashStore.trashFetch()"><i class="iconfont ri-refresh-line"></i> 刷新</button>
+          <button id="trashRestoreAllBtn" :disabled="!!trashStore.actionBusy || trashStore.loading" :aria-busy="trashStore.actionBusy==='restoreAll'" @click="trashStore.restoreAll()"><span v-if="trashStore.actionBusy==='restoreAll'" class="ma-spinner"></span><i v-else class="iconfont ri-rotate-ccw-line"></i> {{ trashStore.actionBusy==='restoreAll' ? '恢复中...' : '全部恢复' }}</button>
+          <button id="trashEmptyBtn" class="danger" :disabled="!!trashStore.actionBusy || trashStore.loading" :aria-busy="trashStore.actionBusy==='empty'" @click="trashStore.empty()"><span v-if="trashStore.actionBusy==='empty'" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i> {{ trashStore.actionBusy==='empty' ? '清空中...' : '清空回收站' }}</button>
+          <button id="trashRefreshBtn" :disabled="trashStore.loading || !!trashStore.actionBusy" :aria-busy="trashStore.loading" @click="trashStore.trashFetch()"><span v-if="trashStore.loading" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> 刷新</button>
         </div>
         <div class="hist-toolbar trash-pager">
-          <button type="button" id="trashPrevBtn" :disabled="trashStore.currentPage <= 1" @click="prevPage()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
+          <button type="button" id="trashPrevBtn" :disabled="trashStore.currentPage <= 1 || trashStore.loading" @click="prevPage()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
           <span class="muted" id="trashPageInfo" style="font-size:12px">{{ pageInfoText }}</span>
-          <button type="button" id="trashNextBtn" :disabled="trashStore.totalPages <= 0 || trashStore.currentPage >= trashStore.totalPages" @click="nextPage()">下一页 <i class="iconfont ri-arrow-left-line fn-icon-flip"></i></button>
+          <button type="button" id="trashNextBtn" :disabled="trashStore.totalPages <= 0 || trashStore.currentPage >= trashStore.totalPages || trashStore.loading" @click="nextPage()">下一页 <i class="iconfont ri-arrow-left-line fn-icon-flip"></i></button>
           <span class="muted" id="trashSummary" style="font-size:12px">{{ summaryText }}</span>
         </div>
       </div>
@@ -84,8 +84,8 @@ function onRestore(path) { trashStore.restore([path]) }
               <span class="hist-type"><i class="iconfont ri-delete-bin-line"></i>已移入回收站</span>
               <span class="hist-time">{{ fmtWhen(m) }}</span>
               <span class="muted" style="font-size:12px">{{ fmtBytes(m.size || 0) }}</span>
-              <button v-if="trashCanPlay(m.path || '')" class="hist-undo-btn" title="试听该文件" @click="onPreview(m.path || '')"><i class="iconfont ri-play-fill"></i> 试听</button>
-              <button class="hist-undo-btn" @click="onRestore(m.path || '')"><i class="iconfont ri-refresh-line"></i> 恢复</button>
+              <button v-if="trashCanPlay(m.path || '')" class="hist-undo-btn" title="试听该文件" :disabled="playerStore.openingPath === (m.path || '')" :aria-busy="playerStore.openingPath === (m.path || '')" @click="onPreview(m.path || '')"><span v-if="playerStore.openingPath === (m.path || '')" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 试听</button>
+              <button class="hist-undo-btn" :disabled="!!trashStore.actionBusy" :aria-busy="trashStore.restoreBusyPath === (m.path || '')" @click="onRestore(m.path || '')"><span v-if="trashStore.restoreBusyPath === (m.path || '')" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> {{ trashStore.restoreBusyPath === (m.path || '') ? '恢复中...' : '恢复' }}</button>
             </div>
             <div class="hist-path">原位置: {{ m.orig_path || '' }}</div>
             <div class="hist-path" style="color:var(--muted)">回收站: {{ m.path || '' }}</div>

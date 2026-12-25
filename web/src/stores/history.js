@@ -51,6 +51,8 @@ export const useHistoryStore = defineStore('history', () => {
   const open = ref(false) // #historyModal 显示
   const loading = ref(false)
   const loadError = ref('')
+  const clearing = ref(false)
+  const undoingId = ref(null)
 
   // 撤销进度条（histUndoProgress/histProgFill/histProgPct/histProgInfo）
   const undoProgress = ref({ visible: false, pct: 0, info: '准备中...' })
@@ -119,12 +121,14 @@ export const useHistoryStore = defineStore('history', () => {
   // undoOp（js:7636）：确认框带 checkbox「遇见错误时继续撤销其余项目」→ continue_error=1；
   // 成功后 loadHistory + reloadSongs；部分失败 appAlert（前 5 项文案照抄）。
   async function undoOp(id) {
+    if (undoingId.value !== null) return
     const ok = await appConfirm('确认撤销这条操作？', {
       title: '撤销操作',
       okText: '撤销',
       checkbox: { label: '遇见错误时继续撤销其余项目' },
     })
     if (!ok) return
+    undoingId.value = id
     const contErr = appDialogChecked()
     // 进度条复位（照抄 f0/p0/i0 初始化）
     undoSeen = false
@@ -161,17 +165,21 @@ export const useHistoryStore = defineStore('history', () => {
       undoPoll.stop()
       undoProgress.value.visible = false
       appAlert('撤销失败: ' + ((e && e.message) || e))
+    } finally {
+      undoingId.value = null
     }
   }
 
   // historyClear（js:7505）：appConfirm 后 POST；文案照抄
   async function historyClear() {
+    if (clearing.value) return
     const ok = await appConfirm('确认清空全部操作记录？\n（仅删除记录；回收站中的文件不受影响，仍按保留期自动清理或手动清空）', {
       title: '清空操作历史',
       danger: true,
       okText: '清空',
     })
     if (!ok) return
+    clearing.value = true
     try {
       const j = await json(await api('/api/history/clear', { method: 'POST' }))
       showToast('操作历史已清空（' + (j.deleted_operations || 0) + ' 条）')
@@ -179,12 +187,14 @@ export const useHistoryStore = defineStore('history', () => {
       await loadHistory(true)
     } catch (e) {
       appAlert('清空操作历史失败: ' + ((e && e.message) || e))
+    } finally {
+      clearing.value = false
     }
   }
 
   return {
     ops, filter, query, total, hasMore, open, loading, loadError,
-    undoProgress, stats, shown,
+    undoProgress, stats, shown, clearing, undoingId,
     loadHistory, openModal, closeModal, undoOp, historyClear,
   }
 })

@@ -40,6 +40,7 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
   const deleteAllBusy = ref(false)
   const selectedDeleteBusy = ref(false) // 图例区「移入回收站」按钮 busy（照抄 dupSetBtnBusy(btn,true)）
   const deleteBusyPath = ref('') // 逐首删除时该行按钮显示 spinner「正在移入...」
+  const detailBusy = ref(false) // 点击「查看详情」加载中
 
   // ---- 删除进度条（照抄 dupDeleteBarUpdate 文案）----
   const deleteBarVisible = ref(false)
@@ -166,6 +167,8 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
 
   // dupLoadDetailPage 照抄 js:6993：400 缓存空 → appAlert(j.error) 回概览（照抄）
   async function loadDetailPage() {
+    if (detailBusy.value) return
+    detailBusy.value = true
     viewMode.value = 'detail'
     detailPage.value = 1
     try {
@@ -183,6 +186,8 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
       // json() 对 400 抛 Error(j.error)（含「重复检测结果缓存为空，请先运行检测（刷新）」）
       appAlert('加载明细失败: ' + String((e && e.message) || e))
       viewMode.value = 'summary'
+    } finally {
+      detailBusy.value = false
     }
   }
 
@@ -365,7 +370,7 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
     autoLoading, trackLegendRendered, albumLegendRendered, detecting, gen,
     groups, totalPages, recommendedDelete,
     detectPct, detectInfo, detectError, deleteBarVisible, deletePct, deleteInfo,
-    deleteAllBusy, selectedDeleteBusy, deleteBusyPath,
+    deleteAllBusy, selectedDeleteBusy, deleteBusyPath, detailBusy,
     modalOpen, open, close, detect, refresh, loadDetailPage, loadMoreDetail, backToSummary,
     deleteAllFromSummary, deleteSelectedPaths, deleteOne, deletePaths,
     dupHasDiff, dupProtectedPathsFromGroups, priorityLabel, refreshSongs,

@@ -95,6 +95,7 @@ export const useOrganizeStore = defineStore('organize', () => {
 
   // preview：照抄 orgPreviewBtn（POST body {template}；j.error 抛出）
   async function previewPlan() {
+    if (previewLoading.value || applyRunning.value) return
     previewLoading.value = true
     previewError.value = ''
     previewHint.value = ''
@@ -128,8 +129,16 @@ export const useOrganizeStore = defineStore('organize', () => {
   }
 
   // apply：照抄 orgApplyBtn——appConfirm 确认 → 进度条 + 轮询 + POST apply；409 进行中提示照抄
+  let applyGuard = false
   async function applyPlan() {
-    const ok = await appConfirm('确认按模板移动/重命名文件？移动后可通过操作历史撤销。', { title: '整理归档', okText: '执行整理' })
+    if (applyRunning.value || previewLoading.value || applyGuard) return
+    applyGuard = true
+    let ok = false
+    try {
+      ok = await appConfirm('确认按模板移动/重命名文件？移动后可通过操作历史撤销。', { title: '整理归档', okText: '执行整理' })
+    } finally {
+      applyGuard = false
+    }
     if (!ok) return
     setStatus('整理执行中...')
     applyRunning.value = true

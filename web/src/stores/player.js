@@ -36,6 +36,7 @@ export const usePlayerStore = defineStore('player', () => {
   const lyricScrollTick = ref(0) // 组件 watch 此计数器执行自动滚动（原 updatePlayerLyricHighlight 滚动段）
   const seeking = ref(false) // playerSeeking
   const loading = ref(false) // playerLoading
+  const openingPath = ref('') // 正在打开/切换的歌曲 path（播放按钮 loading 用）
   const tab = ref('lyrics') // playerTab 'lyrics'|'tags'
   const curTime = ref(0) // sharedAudio.currentTime 快照（timeupdate 更新）
   const duration = ref(0) // sharedAudio.duration 快照
@@ -49,6 +50,7 @@ export const usePlayerStore = defineStore('player', () => {
   const fromEdit = ref(false) // playerFromEdit（js:5049）
   const scrapeSavedPath = ref('') // playerScrapeSavedPath（js:5050）
   const saveBusy = ref(false) // 保存中（playerSaveBtn disabled）
+  const deleteBusy = ref(false) // 当前歌曲删除中
 
   // ---- 非响应式内部 ----
   let audio = null
@@ -467,6 +469,7 @@ export const usePlayerStore = defineStore('player', () => {
     errorText.value = ''
     loadingText.value = '正在加载歌曲信息...'
     hint.value = ''
+    openingPath.value = path
     try {
       const r = await api('/api/song?path=' + encodeURIComponent(path))
       const j = await json(r)
@@ -529,6 +532,8 @@ export const usePlayerStore = defineStore('player', () => {
       const msg = '加载歌曲失败: ' + ((e && e.message) || e)
       errorText.value = msg
       setStatus('播放失败: ' + ((e && e.message) || e))
+    } finally {
+      if (s === seq.value) openingPath.value = ''
     }
   }
 
@@ -546,6 +551,7 @@ export const usePlayerStore = defineStore('player', () => {
     currentAudioPath.value = ''
     errorText.value = ''
     loadingText.value = ''
+    openingPath.value = ''
     const savedPath = scrapeSavedPath.value
     scrapeSavedPath.value = ''
     // 播放器内刮削保存后刷新编辑表单（原 refreshEditAfterPlayerScrape）
@@ -707,12 +713,14 @@ export const usePlayerStore = defineStore('player', () => {
 
   // ---- 播放器内删除（原 deleteCurrentPlayerSong 照抄）----
   async function deleteCurrent(btnPath) {
+    if (deleteBusy.value) return
     const p = btnPath || (data.value && data.value.path) || currentAudioPath.value
     if (!p) return
     const song = (data.value && data.value.song) || songsStore.getCachedSong(p) || {}
     const name = song.title || p
     const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', { title: '移入回收站', okText: '移入回收站' })
     if (!ok) return
+    deleteBusy.value = true
     const focusPath = songsStore.pickSelectionBeforeDelete([p])
     try { audio.pause() } catch (e) { /* noop */ }
     setStatus('正在移入回收站...')
@@ -731,6 +739,8 @@ export const usePlayerStore = defineStore('player', () => {
     } catch (e) {
       setStatus('删除失败: ' + ((e && e.message) || e))
       appAlert('删除失败: ' + ((e && e.message) || e))
+    } finally {
+      deleteBusy.value = false
     }
   }
 
@@ -772,9 +782,9 @@ export const usePlayerStore = defineStore('player', () => {
 
   return {
     open, minimized, isPlayerMode, data, seq, lyrics, lyricActive, manualScrollTs,
-    lyricScrollTick, seeking, loading, tab, curTime, duration, seekPct,
+    lyricScrollTick, seeking, loading, openingPath, tab, curTime, duration, seekPct,
     currentAudioPath, queue, playlistOpen, volume, hint, errorText, loadingText,
-    fromEdit, scrapeSavedPath, saveBusy,
+    fromEdit, scrapeSavedPath, saveBusy, deleteBusy,
     hasCover, coverSrc, hasTimedLyrics, canSave, playbarVisible, paused,
     titleText, artistText, albumText, prevPath, nextPath, bitrateLabel,
     pbPrevPath, pbNextPath, hasScrape, hasFn,

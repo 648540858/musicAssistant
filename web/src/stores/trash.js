@@ -30,6 +30,8 @@ export const useTrashStore = defineStore('trash', () => {
   const selected = ref([]) // 批量勾选的回收站条目路径（任务要求的新增交互）
   const loading = ref(false)
   const loadError = ref('')
+  const actionBusy = ref('') // 'restore' | 'restoreAll' | 'empty'
+  const restoreBusyPath = ref('') // 单条恢复中的路径（按钮 loading）
 
   // 批删进度条状态（原 dupDeleteProgress js:7028 的 fill/pct/info 语义；由调用方渲染）
   const delProgress = ref({ visible: false, pct: 0, info: '正在移入回收站...' })
@@ -41,6 +43,7 @@ export const useTrashStore = defineStore('trash', () => {
 
   // trashFetch（js:7700）：page/q 可选覆盖；GET /api/trash 存 lastData
   async function trashFetch(pageOverride, qOverride) {
+    if (loading.value) return
     if (pageOverride != null) page.value = Number(pageOverride) || 1
     if (qOverride != null) query.value = String(qOverride)
     let u = '/api/trash?page=' + page.value + '&size=' + size.value
@@ -91,12 +94,14 @@ export const useTrashStore = defineStore('trash', () => {
   // 单条恢复（js:7840 区域）/ 批量恢复（任务新增）：同一 API，确认文案照抄单条版
   async function restore(paths) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
-    if (!list.length) return
+    if (!list.length || actionBusy.value) return
     const ok = await appConfirm(
       list.length === 1 ? '确认恢复这个文件到原位置？' : '确认恢复选中的 ' + list.length + ' 个文件到原位置？',
       { title: '恢复文件', okText: '恢复' }
     )
     if (!ok) return
+    actionBusy.value = 'restore'
+    restoreBusyPath.value = list.length === 1 ? list[0] : ''
     try {
       const j = await json(await api('/api/trash/restore', {
         method: 'POST',
@@ -114,11 +119,15 @@ export const useTrashStore = defineStore('trash', () => {
       await trashFetch()
     } catch (e) {
       appAlert('恢复失败: ' + ((e && e.message) || e))
+    } finally {
+      actionBusy.value = ''
+      restoreBusyPath.value = ''
     }
   }
 
   // trashRestoreAll（js:7744）：空回收站提示；确认文案照抄；errors 时 appAlert 首个错误
   async function restoreAll() {
+    if (actionBusy.value) return
     const n = Number((lastData.value || {}).total_files || 0)
     if (!n) { appAlert('回收站是空的'); return }
     const ok = await appConfirm('确认将回收站内全部 ' + n + ' 个文件恢复到各自的原位置？\n原路径已被占用的文件会跳过，并在结果中提示。', {
@@ -126,6 +135,7 @@ export const useTrashStore = defineStore('trash', () => {
       okText: '全部恢复',
     })
     if (!ok) return
+    actionBusy.value = 'restoreAll'
     setStatus('正在恢复全部文件...')
     try {
       const j = await json(await api('/api/trash/restoreAll', { method: 'POST' }))
@@ -146,17 +156,21 @@ export const useTrashStore = defineStore('trash', () => {
     } catch (e) {
       setStatus('全部恢复失败: ' + ((e && e.message) || e))
       appAlert('全部恢复失败: ' + ((e && e.message) || e))
+    } finally {
+      actionBusy.value = ''
     }
   }
 
   // trashEmpty（js:7761）：danger 确认；文案照抄
   async function empty() {
+    if (actionBusy.value) return
     const ok = await appConfirm('确认永久删除回收站内所有文件？\n删除后无法恢复。', {
       title: '清空回收站',
       danger: true,
       okText: '清空',
     })
     if (!ok) return
+    actionBusy.value = 'empty'
     try {
       const j = await json(await api('/api/trash/empty', { method: 'POST' }))
       showToast('回收站已清空（' + (j.removed || 0) + ' 个文件）')
@@ -167,6 +181,8 @@ export const useTrashStore = defineStore('trash', () => {
       await trashFetch()
     } catch (e) {
       appAlert('清空回收站失败: ' + ((e && e.message) || e))
+    } finally {
+      actionBusy.value = ''
     }
   }
 
@@ -259,7 +275,7 @@ export const useTrashStore = defineStore('trash', () => {
 
   return {
     query, lastData, page, size, open, selected, loading, loadError,
-    entries, currentPage, totalPages, delProgress,
+    entries, currentPage, totalPages, delProgress, actionBusy, restoreBusyPath,
     trashFetch, openModal, closeModal, restore, restoreAll, empty,
     deleteSong, deleteBatch, toggleSelected, removeSongsFromList, trashCanPlay,
   }

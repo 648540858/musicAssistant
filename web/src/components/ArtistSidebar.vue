@@ -60,9 +60,13 @@ function onSelect(key) {
   artistStore.selectArtist(key)
 }
 async function onRefresh() {
+  if (refreshing.value) return
   refreshing.value = true
-  await artistStore.refreshStats()
-  refreshing.value = false
+  try {
+    await artistStore.refreshStats()
+  } finally {
+    refreshing.value = false
+  }
 }
 
 // 分批渲染 pump（原 renderArtistSideList 的 setTimeout 链）：令牌不符即丢弃陈旧批次
@@ -95,7 +99,7 @@ onBeforeUnmount(() => {
         歌手<em id="artistSideCount" class="artist-side-count">{{ countText }}</em>
       </span>
       <div class="artist-side-head-btns">
-        <button id="artistSideRefreshBtn" type="button" title="刷新歌手列表" aria-label="刷新歌手列表" @click="onRefresh"><i class="iconfont ri-refresh-line"></i></button>
+        <button id="artistSideRefreshBtn" type="button" title="刷新歌手列表" aria-label="刷新歌手列表" :disabled="refreshing" :aria-busy="refreshing" @click="onRefresh"><span v-if="refreshing" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i></button>
         <button id="artistSideCloseBtn" type="button" title="关闭" aria-label="关闭歌手列表" @click="artistStore.closeSidebar()"><i class="iconfont ri-close-line"></i></button>
       </div>
     </div>

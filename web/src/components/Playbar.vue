@@ -21,12 +21,12 @@ const pbSub = computed(() => playerStore.artistText + (playerStore.albumText ? (
 <template>
   <div id="playbar" class="playbar" v-show="playerStore.playbarVisible">
     <div class="playbar-controls">
-      <button id="pbPrev" title="上一首" aria-label="上一首" :disabled="!playerStore.pbPrevPath" @click="playerStore.pbPrevPath && playerStore.switchSong(playerStore.pbPrevPath, true)"><i class="iconfont ri-skip-back-fill"></i></button>
-      <button id="pbPlayBtn" class="pb-play-btn" title="播放/暂停" aria-label="播放/暂停" :disabled="playerStore.loading" @click="playerStore.togglePlay()">
-        <span v-if="playerStore.loading" class="ma-spinner"></span>
+      <button id="pbPrev" title="上一首" aria-label="上一首" :disabled="!playerStore.pbPrevPath || !!playerStore.openingPath" :aria-busy="playerStore.openingPath === playerStore.pbPrevPath" @click="playerStore.pbPrevPath && playerStore.switchSong(playerStore.pbPrevPath, true)"><span v-if="playerStore.openingPath === playerStore.pbPrevPath" class="ma-spinner"></span><i v-else class="iconfont ri-skip-back-fill"></i></button>
+      <button id="pbPlayBtn" class="pb-play-btn" title="播放/暂停" aria-label="播放/暂停" :disabled="playerStore.loading || !!playerStore.openingPath" @click="playerStore.togglePlay()">
+        <span v-if="playerStore.loading || !!playerStore.openingPath" class="ma-spinner"></span>
         <i v-else :class="playerStore.paused ? 'iconfont ri-play-fill' : 'iconfont ri-pause-fill'"></i>
       </button>
-      <button id="pbNext" title="下一首" aria-label="下一首" :disabled="!playerStore.pbNextPath" @click="playerStore.pbNextPath && playerStore.switchSong(playerStore.pbNextPath, true)"><i class="iconfont ri-skip-forward-fill"></i></button>
+      <button id="pbNext" title="下一首" aria-label="下一首" :disabled="!playerStore.pbNextPath || !!playerStore.openingPath" :aria-busy="playerStore.openingPath === playerStore.pbNextPath" @click="playerStore.pbNextPath && playerStore.switchSong(playerStore.pbNextPath, true)"><span v-if="playerStore.openingPath === playerStore.pbNextPath" class="ma-spinner"></span><i v-else class="iconfont ri-skip-forward-fill"></i></button>
     </div>
     <div class="playbar-info">
       <div class="playbar-cover" id="pbCover">

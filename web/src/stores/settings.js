@@ -214,13 +214,13 @@ export const useSettingsStore = defineStore('settings', () => {
   const fnUser = ref('')
   const fnPass = ref('')
   async function fnLogin() {
+    if (fnLoggingIn.value) return
     const user = String(fnUser.value || '').trim()
     if (!user) { showToast('请输入飞牛音乐账号'); return }
     fnLoggingIn.value = true
     fnStatusMsg.value = '正在登录...'
     try {
       const j = await json(await api('/api/fnmusic/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: user, password: fnPass.value }) }))
-      fnLoggingIn.value = false
       if (!j.ok) {
         const msg = (j && j.error) || '登录失败'
         fnStatusMsg.value = msg
@@ -238,10 +238,11 @@ export const useSettingsStore = defineStore('settings', () => {
         if (typeof fs.loadState === 'function') await fs.loadState(true)
       } catch { /* fnmusic store 未就绪时跳过 */ }
     } catch (e) {
-      fnLoggingIn.value = false
       const msg = String((e && e.message) || e)
       fnStatusMsg.value = msg
       showToast('飞牛音乐登录失败: ' + msg)
+    } finally {
+      fnLoggingIn.value = false
     }
   }
 
@@ -258,7 +259,6 @@ export const useSettingsStore = defineStore('settings', () => {
     try {
       const j = await json(await api('/api/library-root', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths: [val] }) }))
       const roots = (j.library_roots && j.library_roots.length) ? j.library_roots : [val]
-      libApplying.value = false
       libStatusMsg.value = ''
       libLastApplied = val
       libPath.value = val
@@ -274,11 +274,12 @@ export const useSettingsStore = defineStore('settings', () => {
         if (typeof ss.reload === 'function') await ss.reload()
       } catch { /* 曲库 store 未就绪时跳过 */ }
     } catch (e) {
-      libApplying.value = false
       const msg = String((e && e.message) || e)
       showToast('设置音乐库失败: ' + msg)
       libStatusMsg.value = msg
       libStatusClass.value = 'scrape-hint warn'
+    } finally {
+      libApplying.value = false
     }
   }
   function scheduleLibApply() {
@@ -357,6 +358,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   // ---- 授权检测（原 checkPerm js:3346-3360 照抄）----
   async function checkPerm() {
+    if (permChecking.value) return
     permChecking.value = true
     libStatusClass.value = 'scrape-hint muted'
     libStatusMsg.value = '正在检测目录授权...'

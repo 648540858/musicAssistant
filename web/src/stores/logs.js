@@ -13,6 +13,7 @@ export const useLogsStore = defineStore('logs', () => {
   const logDir = ref('') // 响应 dir：日志目录
   const logPath = ref('') // 响应 path：当前日志文件
   const logLoading = ref(false)
+  const downloadBusy = ref(false)
   const logError = ref('') // 原 loadLogs catch："日志加载失败: ..."
 
   // openLogs（照抄）：打开弹窗并加载；默认 'scan'（原 openLogs 末尾 loadLogs('scan')）
@@ -23,6 +24,7 @@ export const useLogsStore = defineStore('logs', () => {
 
   // loadLogs（照抄 js:6230）：GET /api/logs?type=&tail=500
   async function loadLogs(type) {
+    if (logLoading.value) return
     currentLogType.value = type
     logLoading.value = true
     logError.value = ''
@@ -42,7 +44,10 @@ export const useLogsStore = defineStore('logs', () => {
 
   // 下载完整日志（照抄 js:6243：window.location.href = base + '/api/logs/download?type=' + type）
   function downloadLogs() {
+    if (downloadBusy.value) return
+    downloadBusy.value = true
     window.location.href = base + '/api/logs/download?type=' + encodeURIComponent(currentLogType.value)
+    setTimeout(() => { downloadBusy.value = false }, 1500)
   }
 
   function close() {
@@ -51,7 +56,7 @@ export const useLogsStore = defineStore('logs', () => {
 
   return {
     currentLogType, logOpen, logLines, latestScan, logDir, logPath,
-    logLoading, logError,
+    logLoading, logError, downloadBusy,
     openLogs, loadLogs, downloadLogs, close,
   }
 })

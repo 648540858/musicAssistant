@@ -62,6 +62,7 @@ export const useEditStore = defineStore('edit', () => {
 
   // ---- 底部操作条 ----
   const saveBusy = ref(false) // saveEditBtn.disabled（原「保存中...」）
+  const deleteBusy = ref(false) // deleteSongBtn loading
   const saveHint = ref('') // saveEditHint 文案
   const scrapeHint = ref('点击刮削补充，在弹出的刮削结果中选择候选') // scrapeHint span
 
@@ -426,12 +427,14 @@ export const useEditStore = defineStore('edit', () => {
 
   // ---- deleteCurrentSong（照抄 js:4426；deleteSongBtn）----
   async function deleteSong() {
+    if (deleteBusy.value) return
     const p = path.value
     const cached = songsStore.getCachedSong(p)
     const name = cached ? (cached.title || p) : p
     const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', { title: '移入回收站', okText: '移入回收站' })
     if (!ok) return
     const focusPath = songsStore.pickSelectionBeforeDelete([p])
+    deleteBusy.value = true
     setStatus('正在移入回收站...')
     try {
       const r = await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' })
@@ -445,6 +448,8 @@ export const useEditStore = defineStore('edit', () => {
       const msg = String((e && e.message) || e)
       setStatus('删除失败: ' + msg)
       appAlert('删除失败: ' + msg)
+    } finally {
+      deleteBusy.value = false
     }
   }
 
@@ -496,11 +501,16 @@ export const useEditStore = defineStore('edit', () => {
 
   // 新建歌单并添加（原 fnCreatePlBtn2 onclick js:3521）
   async function pickerCreateAndAdd() {
+    if (pickerCreating.value) return
     const name = String(pickerName.value || '').trim()
     if (!name) { showToast('请输入歌单名称'); return }
     pickerCreating.value = true
-    const pls = await fnStore.createPlaylist(name, pickerPath.value) // 成功返回歌单数组（内部已 toast）
-    pickerCreating.value = false
+    let pls = null
+    try {
+      pls = await fnStore.createPlaylist(name, pickerPath.value) // 成功返回歌单数组（内部已 toast）
+    } finally {
+      pickerCreating.value = false
+    }
     if (pls) closePicker() // 原 ok!==false → closeModal()
   }
 
@@ -542,7 +552,7 @@ export const useEditStore = defineStore('edit', () => {
     fields, editScrape, editChosen, editCoverFromCandidate, editDraft,
     coverBust, coverInputKey, coverUploading, saveBusy, saveHint, scrapeHint,
     pickerLoading, pickerError, pickerPath, pickerName, pickerCreating, pickerAddingGuid, pickerPlaylists,
-    coverPreviewUrl, coverImgSrc, lyricsLabel, lyricsPlaceholder, favActive, infoRows,
+    coverPreviewUrl, coverImgSrc, lyricsLabel, lyricsPlaceholder, favActive, infoRows, deleteBusy,
     openEdit, saveDraft, fieldBaseline, resetField, uploadCover, saveEdit,
     selectEditCandidate, applyCandidateFieldsToEdit, scrapeIntoEdit, playPreview,
     backToEdit, refreshAfterPlayerScrape, deleteSong, fnToggleFavorite,

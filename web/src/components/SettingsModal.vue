@@ -115,8 +115,8 @@ function openHistory() { historyStore.openModal() }
             <div class="settings-title">音乐库目录</div>
             <div class="set-lib-row">
               <input id="setLibPath" v-model="settingsStore.libPath" placeholder="例如 /vol1/1000/音乐" @input="settingsStore.scheduleLibApply()" @blur="settingsStore.flushLibApply()">
-              <button id="setLibBrowseBtn" :disabled="settingsStore.browseBusy" title="弹出飞牛文件选择框，选择音乐库文件夹" @click="settingsStore.browseLibrary()"><i class="iconfont ri-folder-settings-line"></i> 选择</button>
-              <button id="setLibPermBtn" :disabled="settingsStore.permChecking" title="检测音乐库目录是否可读写" @click="settingsStore.checkPerm()"><i class="iconfont ri-shield-check-line"></i> 授权检测</button>
+              <button id="setLibBrowseBtn" :disabled="settingsStore.browseBusy || settingsStore.libApplying" :aria-busy="settingsStore.browseBusy" title="弹出飞牛文件选择框，选择音乐库文件夹" @click="settingsStore.browseLibrary()"><span v-if="settingsStore.browseBusy" class="ma-spinner"></span><i v-else class="iconfont ri-folder-settings-line"></i> {{ settingsStore.browseBusy ? '选择中...' : '选择' }}</button>
+              <button id="setLibPermBtn" :disabled="settingsStore.permChecking" :aria-busy="settingsStore.permChecking" title="检测音乐库目录是否可读写" @click="settingsStore.checkPerm()"><span v-if="settingsStore.permChecking" class="ma-spinner"></span><i v-else class="iconfont ri-shield-check-line"></i> {{ settingsStore.permChecking ? '检测中...' : '授权检测' }}</button>
               <span id="setLibStatus" :class="settingsStore.libStatusClass">{{ settingsStore.libStatusMsg }}</span>
             </div>
           </div>
@@ -128,7 +128,7 @@ function openHistory() { historyStore.openModal() }
               <label>密码<input id="setFnPass" type="password" v-model="settingsStore.fnPass" :placeholder="settingsStore.fnConfig && settingsStore.fnConfig.has_password ? '已保存，留空保持不变' : '请输入密码'"></label>
             </div>
             <div class="modal-actions" style="margin-top:8px">
-              <button class="primary" id="setFnSaveBtn" :disabled="settingsStore.fnLoggingIn" @click="settingsStore.fnLogin()">登录</button>
+              <button class="primary" id="setFnSaveBtn" :disabled="settingsStore.fnLoggingIn" :aria-busy="settingsStore.fnLoggingIn" @click="settingsStore.fnLogin()"><span v-if="settingsStore.fnLoggingIn" class="ma-spinner"></span><i v-else class="iconfont ri-login-box-line"></i> {{ settingsStore.fnLoggingIn ? '登录中...' : '登录' }}</button>
               <span id="setFnStatus" class="scrape-hint">{{ settingsStore.fnStatusMsg }}</span>
             </div>
           </div>
