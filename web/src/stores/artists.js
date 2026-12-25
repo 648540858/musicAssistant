@@ -94,6 +94,7 @@ export const useArtistStore = defineStore('artists', () => {
     selectedKey.value = key
     const songs = useSongsStore()
     songs.artistKey = key
+    if (key && changed) songs.filter = '' // 选择歌手时清空列表筛选条件，避免叠加导致歌手歌曲被过滤为空
     if (changed) songs.reload() // 原 reloadSongs()（artist 参数取自 selectedArtistKey）
     if (isMobileLayout()) closeSidebar()
   }
