@@ -96,6 +96,7 @@ export const useSettingsStore = defineStore('settings', () => {
       dupPriority.value = src.duplicate_priority || 'quality'
       retentionDays.value = src.history_retention_days != null ? Number(src.history_retention_days) : 30
       libPath.value = (src.library_roots && src.library_roots.length) ? String(src.library_roots[0]) : ''
+      libLastApplied = libPath.value // 原 bindSetLibrary 的 lastApplied = 当前输入框值
       fnStatusMsg.value = (fnConfig.value && fnConfig.value.logged_in ? '状态：已登录' : '状态：未登录 / 未配置') + ((fnConfig.value && fnConfig.value.error) ? (' · ' + String(fnConfig.value.error)) : '')
       libStatusMsg.value = ''
       libStatusClass.value = 'scrape-hint'
@@ -305,7 +306,10 @@ export const useSettingsStore = defineStore('settings', () => {
     libStatusClass.value = 'scrape-hint'
     try {
       const sdk = await getTrimSDK()
-      const opts = { directory: true, title: '选择音乐库目录', multiple: false }
+      // disabledPaths: [] —— 关键：SDK pickSharedFile 内部会用 fileAuthorization/prepare 返回的
+      // 已授权路径作为 disabledPaths 传给宿主选择框，导致之前选过的目录变灰、无法再次选择。
+      // 显式传空数组覆盖它（SDK 里是 `n.disabledPaths ?? c.disabledPaths`）。
+      const opts = { directory: true, title: '选择音乐库目录', multiple: false, disabledPaths: [] }
       let pickPromise = sdk.pickSharedFile ? sdk.pickSharedFile(opts) : sdk.pickFile(opts)
       pickPromise = await pickPromise.catch((e1) => {
         const m1 = (e1 && e1.message) ? String(e1.message) : String(e1)
