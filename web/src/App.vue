@@ -75,6 +75,7 @@ function playPath(path) { if (path) playerStore.openSong(path) }
 onMounted(() => {
   initTheme()
   installModalDrag()
+  artistsStore.init() // 原 load() 内 initArtistSidebar：PC 端默认展开歌手侧栏并预取统计
   songsStore.load() // 原 load()（js:3552）的首次加载部分
   fnStore.loadState() // 原 load() 内 loadFnMusicState(false)：加载飞牛状态/收藏（决定卡片 fn 按钮显隐与收藏态）
 })
@@ -82,6 +83,9 @@ onMounted(() => {
 
 <template>
   <div class="app-layout">
+    <FolderSidebar @open-edit="editPath" />
+    <ArtistSidebar />
+    <FolderBackdrop />
     <div class="main-content">
       <AppHeader @toggle-artist-sidebar="artistsStore.toggleSidebar()" @toggle-folder-sidebar="foldersStore.toggleSidebar()" />
       <AppToolbar
@@ -96,9 +100,6 @@ onMounted(() => {
       <SongCardList @play="playPath" @edit="editPath" />
     </div>
   </div>
-  <ArtistSidebar />
-  <FolderSidebar @open-edit="editPath" />
-  <FolderBackdrop />
   <PlayerModal />
   <Playbar />
   <PlaylistPanel />
