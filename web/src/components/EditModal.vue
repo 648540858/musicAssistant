@@ -120,13 +120,16 @@ function pickerSongLabel() {
           <div class="fn-config-note" style="margin-bottom:8px">当前歌曲：{{ pickerSongLabel() }}</div>
           <div v-if="!editStore.pickerPlaylists.length" class="fn-empty">还没有歌单，可先在上方新建一个</div>
           <div v-else>
-            <div class="fn-pick-card" v-for="pl in editStore.pickerPlaylists" :key="pl.guid" @click="editStore.pickerAddTo(pl.guid)">
+            <div class="fn-pick-card" :class="{ adding: editStore.pickerAddingGuid === pl.guid }" v-for="pl in editStore.pickerPlaylists" :key="pl.guid" @click="editStore.pickerAddTo(pl.guid)">
               <div class="fn-pl-cover">
                 <img v-if="pl.coverId" :src="fnCoverUrl(pl.coverId, 160)" alt="">
                 <i v-else class="iconfont ri-music-2-fill"></i>
               </div>
               <div class="fn-pl-main"><div class="fn-pl-name">{{ pl.name || '未命名歌单' }}</div><div class="fn-pl-meta">{{ pl.trackCount || 0 }} 首歌曲</div></div>
-              <button class="fn-pick-add" type="button">加入</button>
+              <button class="fn-pick-add" type="button" @click.stop="editStore.pickerAddTo(pl.guid)">
+                <template v-if="editStore.pickerAddingGuid === pl.guid"><span class="ma-spinner"></span> 添加中...</template>
+                <template v-else>加入</template>
+              </button>
             </div>
           </div>
         </template>

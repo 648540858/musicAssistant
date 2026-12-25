@@ -1293,18 +1293,8 @@ func (s *FnMusicService) ResolveTrackPath(localPath string, title, artist, album
 	}
 	s.cacheMu.Unlock()
 
-	// One refresh attempt if library cache was old/empty.
-	if err := s.ensureLibraryLocked(true); err != nil {
-		return FnTrackInfo{}, err
-	}
-	s.cacheMu.Lock()
-	if t, ok := s.libraryByPath[localPath]; ok && t.GUID != "" {
-		s.cacheMu.Unlock()
-		return t, nil
-	}
-	s.cacheMu.Unlock()
-
-	// Fallback: metadata search.
+	// Fallback: metadata match against the already loaded library cache.
+	// 路径前缀不一致（未配置 PathMap）时按标题/歌手/专辑/时长匹配，避免每次都强制刷新整库。
 	q := strings.TrimSpace(strings.TrimSpace(title) + " " + strings.TrimSpace(artist))
 	if strings.TrimSpace(title) == "" {
 		base := path.Base(localPath)
@@ -1313,7 +1303,47 @@ func (s *FnMusicService) ResolveTrackPath(localPath string, title, artist, album
 		}
 		q = strings.TrimSpace(base + " " + strings.TrimSpace(artist))
 	}
+	if info, ok, err := s.matchLibraryByMeta(title, artist, album, duration); err != nil {
+		return FnTrackInfo{}, err
+	} else if ok {
+		return info, nil
+	}
 	return s.searchTrackByMeta(q, title, artist, album, duration)
+}
+
+// matchLibraryByMeta scans the cached fnOS library for the best metadata match.
+// 仅在缓存已有曲库时生效；相同最高分视为歧义并返回错误，与 searchTrackByMeta 语义一致。
+func (s *FnMusicService) matchLibraryByMeta(title, artist, album string, duration float64) (FnTrackInfo, bool, error) {
+	s.cacheMu.Lock()
+	cands := make([]FnTrackInfo, 0, len(s.libraryByGUID))
+	for _, t := range s.libraryByGUID {
+		if t.GUID != "" {
+			cands = append(cands, t)
+		}
+	}
+	s.cacheMu.Unlock()
+	if len(cands) == 0 {
+		return FnTrackInfo{}, false, nil
+	}
+	type scored struct {
+		info  FnTrackInfo
+		score int
+	}
+	list := make([]scored, 0, 4)
+	for _, info := range cands {
+		sc := fnSearchScore(info, title, artist, album, duration)
+		if sc >= 6 {
+			list = append(list, scored{info: info, score: sc})
+		}
+	}
+	if len(list) == 0 {
+		return FnTrackInfo{}, false, nil
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].score > list[j].score })
+	if len(list) > 1 && list[1].score == list[0].score {
+		return FnTrackInfo{}, false, &FnMusicError{Msg: "找到多首同名飞牛曲目，无法自动匹配，请整理歌曲信息后重试"}
+	}
+	return list[0].info, true, nil
 }
 
 // searchTrackByMeta runs a /search/track query and returns the best metadata

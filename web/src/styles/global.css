@@ -691,6 +691,9 @@ body.fn-ready .fn-fav-btn,body.fn-ready .fn-addpl-btn{display:inline-flex}
 .fn-detail-main{flex:1;min-width:0}
 .fn-pick-card{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--border2);border-radius:10px;background:var(--panel2);cursor:pointer;margin:6px 0}
 .fn-pick-card:hover{border-color:var(--accent-border);background:var(--panel3)}
+.fn-pick-card.adding{pointer-events:none;opacity:.75}
+.fn-pick-add{display:inline-flex;align-items:center;gap:6px}
+.fn-pick-add .ma-spinner{width:12px;height:12px;border-width:2px}
 .fn-empty{padding:18px 8px;text-align:center;color:var(--muted);font-size:13px}
 .fn-error{padding:10px 12px;border-radius:10px;border:1px solid rgba(255,120,120,.35);background:rgba(255,80,80,.1);color:var(--warn);font-size:12px;margin-bottom:10px;word-break:break-word}
 .player-topbar button.fn-player-fav.active{background:rgba(255,107,129,.2);border-color:rgba(255,107,129,.55);color:#ffb3c0}

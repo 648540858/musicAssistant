@@ -15,8 +15,9 @@ export const FN_PAGE_SIZE = 50
 async function fnApiJson(path, opts) {
   const r = await api(path, opts || {})
   let j = {}
-  try { j = await json(r) } catch { j = {} }
-  if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status))
+  let parseErr = null
+  try { j = await json(r) } catch (e) { parseErr = e; j = {} }
+  if (!r.ok) throw new Error((j && j.error) || (parseErr && parseErr.message) || ('HTTP ' + r.status))
   return j || {}
 }
 

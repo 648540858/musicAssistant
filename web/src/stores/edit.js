@@ -71,6 +71,7 @@ export const useEditStore = defineStore('edit', () => {
   const pickerPath = ref('')
   const pickerName = ref('')
   const pickerCreating = ref(false) // fnCreatePlBtn2.disabled
+  const pickerAddingGuid = ref('') // 正在添加的歌单 GUID（按钮/条目 loading 态）
   const pickerPlaylists = ref([])
   const pickerFromCard = ref(false) // 卡片「加入歌单」独立打开：关闭时直接关闭弹窗，不回编辑视图
 
@@ -461,6 +462,7 @@ export const useEditStore = defineStore('edit', () => {
     pickerError.value = ''
     pickerName.value = ''
     pickerCreating.value = false
+    pickerAddingGuid.value = ''
     try {
       await fnStore.loadPlaylists(true)
       pickerPlaylists.value = (fnStore.fnPlaylistsCache || []).map((pl) => Object.assign({}, pl))
@@ -504,7 +506,14 @@ export const useEditStore = defineStore('edit', () => {
 
   // 加入歌单（原 .fn-pick-add onclick js:3533）
   async function pickerAddTo(guid) {
-    const ok = await fnStore.addToPlaylist(guid, pickerPath.value) // 成功返回 true（内部已 toast）
+    if (pickerAddingGuid.value) return
+    pickerAddingGuid.value = String(guid || '')
+    let ok = false
+    try {
+      ok = await fnStore.addToPlaylist(guid, pickerPath.value) // 成功返回 true（内部已 toast）
+    } finally {
+      pickerAddingGuid.value = ''
+    }
     if (ok !== false) closePicker() // 原 fnAddPathToPlaylist 成功回调 closeModal()
   }
 
@@ -532,7 +541,7 @@ export const useEditStore = defineStore('edit', () => {
     open, view, path, song, tag, sources, loading, lyricsLoadError,
     fields, editScrape, editChosen, editCoverFromCandidate, editDraft,
     coverBust, coverInputKey, coverUploading, saveBusy, saveHint, scrapeHint,
-    pickerLoading, pickerError, pickerPath, pickerName, pickerCreating, pickerPlaylists,
+    pickerLoading, pickerError, pickerPath, pickerName, pickerCreating, pickerAddingGuid, pickerPlaylists,
     coverPreviewUrl, coverImgSrc, lyricsLabel, lyricsPlaceholder, favActive, infoRows,
     openEdit, saveDraft, fieldBaseline, resetField, uploadCover, saveEdit,
     selectEditCandidate, applyCandidateFieldsToEdit, scrapeIntoEdit, playPreview,
