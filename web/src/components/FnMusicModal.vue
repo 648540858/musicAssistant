@@ -59,17 +59,14 @@ async function createNewPlaylist() {
 function onRightSearch(val) {
   if (fnStore.fnSelKind === 'fav') fnStore.fnFavQuery = val
   else fnStore.fnPlDetailQuery = val
-  if (fnStore.fnSelKind === 'fav') { fnStore.fnFavPage = 0 } else { fnStore.fnPlDetailPage = 0 }
+  fnStore.resetRightShown()
 }
 
-function pagerPrev() {
-  if (fnStore.fnSelKind === 'fav') { if (fnStore.fnFavPage > 0) fnStore.fnFavPage-- }
-  else if (fnStore.fnPlDetailPage > 0) fnStore.fnPlDetailPage--
-}
-function pagerNext() {
-  const pages = fnStore.rightPages
-  if (fnStore.fnSelKind === 'fav') { if (fnStore.fnFavPage < pages - 1) fnStore.fnFavPage++ }
-  else if (fnStore.fnPlDetailPage < pages - 1) fnStore.fnPlDetailPage++
+// 滚动提前自动加载：列表容器滚到距底部 600px 内时预扩展一页窗口
+function onRightListScroll(ev) {
+  const el = ev.target
+  if (!el || !el.scrollHeight) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 600) fnStore.fnShowMore()
 }
 
 // 歌单删除确认（原 fnRightDelBtn js:2500-2510）
@@ -208,7 +205,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
           <div id="fnImportProgInfo" class="muted" style="font-size:12px;margin-top:6px">{{ fnStore.importProgInfo }}</div>
         </div>
             <div class="fn-split-search"><div class="fn-pl-form"><input id="fnRightSearch" :value="fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery" placeholder="搜索歌名 / 歌手 / 专辑" @input="onRightSearch($event.target.value)"></div></div>
-            <div class="fn-split-right-body" id="fnRightListBody">
+            <div class="fn-split-right-body" id="fnRightListBody" @scroll="onRightListScroll">
               <Loading v-if="fnStore.fnTracksLoading && fnStore.fnSelKind === 'pl'" text="加载歌曲..." />
               <div class="fn-empty" v-else-if="!fnStore.rightTotal">
                 {{ (fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery)
@@ -237,13 +234,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
                     <button v-else type="button" class="fn-song-rm-btn" title="从歌单移出" aria-label="从歌单移出" :disabled="!!fnStore.fnRowBusy['pl:' + (t.guid || '')]" :aria-busy="!!fnStore.fnRowBusy['pl:' + (t.guid || '')]" @click="onRemoveFromPlaylist(t)"><span v-if="fnStore.fnRowBusy['pl:' + (t.guid || '')]" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i></button>
                   </div>
                 </div>
-                <div class="fn-pager">
-                  <button type="button" id="fnFavPrevBtn" v-if="fnStore.fnSelKind === 'fav'" :disabled="fnStore.fnFavPage <= 0 || fnStore.fnTracksLoading" @click="pagerPrev()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
-                  <button type="button" id="fnPlPrevBtn" v-else :disabled="fnStore.fnPlDetailPage <= 0 || fnStore.fnTracksLoading" @click="pagerPrev()"><i class="iconfont ri-arrow-left-line"></i> 上一页</button>
-                  <span class="fn-pager-info">{{ fnStore.rightTotal ? ('第 ' + (fnStore.fnSelKind === 'fav' ? fnStore.fnFavPage : fnStore.fnPlDetailPage) + 1 + ' / ' + fnStore.rightPages + ' 页 · 显示 ' + ((fnStore.fnSelKind === 'fav' ? fnStore.fnFavPage : fnStore.fnPlDetailPage) * fnStore.FN_PAGE_SIZE + 1) + '-' + Math.min(fnStore.rightTotal, ((fnStore.fnSelKind === 'fav' ? fnStore.fnFavPage : fnStore.fnPlDetailPage) + 1) * fnStore.FN_PAGE_SIZE) + '，共 ' + fnStore.rightTotal + ' 首') : '暂无歌曲' }}</span>
-                  <button type="button" id="fnFavNextBtn" v-if="fnStore.fnSelKind === 'fav'" :disabled="fnStore.fnFavPage >= fnStore.rightPages - 1 || fnStore.fnTracksLoading" @click="pagerNext()"><i class="iconfont ri-arrow-left-line fn-icon-flip"></i> 下一页</button>
-                  <button type="button" id="fnPlNextBtn" v-else :disabled="fnStore.fnPlDetailPage >= fnStore.rightPages - 1 || fnStore.fnTracksLoading" @click="pagerNext()"><i class="iconfont ri-arrow-left-line fn-icon-flip"></i> 下一页</button>
-                </div>
+                <div class="fn-list-tail">{{ fnStore.rightShown && fnStore.rightShown < fnStore.rightTotal ? ('已显示 ' + fnStore.rightShown + ' / ' + fnStore.rightTotal + ' 首，继续滚动加载') : (fnStore.rightTotal ? ('共 ' + fnStore.rightTotal + ' 首') : '') }}</div>
               </div>
             </div>
           </div>

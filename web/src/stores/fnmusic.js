@@ -145,10 +145,21 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
   })
   const rightTotal = computed(() => rightItems.value.length)
   const rightPages = computed(() => Math.max(1, Math.ceil(rightTotal.value / FN_PAGE_SIZE)))
+  // 滚动提前加载：窗口从 FN_PAGE_SIZE 起，滚近底部时 fnShowMore() 增量扩展；
+  // 搜索/切换选中项时由组件重置回首页窗口。
+  const rightShown = ref(0)
   const rightPageRows = computed(() => {
-    const page = Math.min(Math.max(fnSelKind.value === 'fav' ? fnFavPage.value : fnPlDetailPage.value, 0), rightPages.value - 1)
-    return rightItems.value.slice(page * FN_PAGE_SIZE, Math.min(rightTotal.value, (page + 1) * FN_PAGE_SIZE))
+    const n = Math.min(Math.max(rightShown.value || FN_PAGE_SIZE, 0), rightTotal.value)
+    return rightItems.value.slice(0, n)
   })
+  function resetRightShown() {
+    rightShown.value = 0 // 0 表示按 FN_PAGE_SIZE 首页窗口
+  }
+  function fnShowMore() {
+    if (rightShown.value < rightTotal.value) {
+      rightShown.value = Math.min(rightShown.value + FN_PAGE_SIZE, rightTotal.value)
+    }
+  }
   const rightMeta = computed(() => {
     const isFav = fnSelKind.value === 'fav'
     const query = isFav ? fnFavQuery.value : fnPlDetailQuery.value
@@ -295,6 +306,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     if (fnSelKind.value === 'pl') {
       fnPlDetailQuery.value = ''
       fnPlDetailPage.value = 0
+      resetRightShown()
       const found = fnPlaylistsCache.value.find((pl) => String((pl || {}).guid || '') === fnSelGuid.value)
       if (found) fnPlDetailInfo.value = found
     } else {
@@ -302,6 +314,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     }
     if (fnSelKind.value === 'fav') renderRightPane()
     else loadPlaylistTracks(fnSelGuid.value)
+    resetRightShown()
   }
 
   // ---- 歌单歌曲加载（原 fnLoadSelectedPlaylistTracks js:2543-2561：序号丢弃过期响应）----
@@ -643,7 +656,7 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     configOpen, configLoading, configError, configUser, configPass, configUrl,
     configHasPassword, configLastError, configHint, configLoggingIn,
     importProgVisible, importProgLabel, importProgPct, importProgInfo, plBackupMsg, favBackupMsg,
-    isFavorite, splitList, rightItems, rightTotal, rightPages, rightPageRows, rightMeta, FN_PAGE_SIZE,
+    isFavorite, splitList, rightItems, rightTotal, rightPages, rightPageRows, rightMeta, rightShown, resetRightShown, fnShowMore, FN_PAGE_SIZE,
     loadState, toggleFavorite, loadPlaylists, addToPlaylist, createPlaylist, deletePlaylist, clearFavorites,
     selectItem, loadPlaylistTracks, reloadManager, openView, openConfig, configLogin,
     beginImportProgress, waitImportProgress, stopImportProgress,
