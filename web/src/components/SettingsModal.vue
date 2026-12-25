@@ -98,7 +98,7 @@ function openHistory() { historyStore.openModal() }
 <template>
   <ModalShell :open="settingsStore.settingsOpen" title="设置" overlay-class="modal" box-class="modal-fixed" @close="settingsStore.close()">
     <template #body>
-      <div v-if="settingsStore.settingsLoading" class="settings-loading">加载设置...</div>
+      <div v-if="settingsStore.settingsLoading" class="settings-loading"><span class="ma-spinner"></span><span>加载设置...</span></div>
       <div v-else-if="settingsStore.settingsError" class="settings-error">
         <div class="fn-error">{{ settingsStore.settingsError }}</div>
         <div class="modal-actions"><button @click="settingsStore.retry()">重试</button></div>

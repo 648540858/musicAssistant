@@ -752,6 +752,7 @@ body.fn-ready .fn-fav-btn,body.fn-ready .fn-addpl-btn{display:inline-flex}
   .fn-split-left{width:auto;max-height:44dvh;border-right:none;border-bottom:1px solid var(--border)}
 }
 .settings-layout{display:flex;flex:1;min-height:0;min-width:0}
+.settings-loading{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);font-size:13px;min-height:220px}
 .settings-nav{flex:0 0 auto;width:140px;display:flex;flex-direction:column;gap:4px;padding:12px 10px;border-right:1px solid var(--border);background:var(--panel2);overflow:auto;overscroll-behavior:contain}
 .settings-nav button{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;padding:9px 10px;font-size:13px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted2);cursor:pointer;white-space:nowrap;text-align:left}
 .settings-nav button:hover{background:var(--panel3);color:var(--text)}

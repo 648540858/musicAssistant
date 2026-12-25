@@ -74,37 +74,50 @@ export const useSettingsStore = defineStore('settings', () => {
   const dupPriorityDesc = computed(() => DUP_PRIORITY_DESC[dupPriority.value] || '')
 
   // ---- 打开（原 openSettings js:3069）----
+  function applySettingsResponse(s, fn) {
+    settings.value = s || {}
+    fnConfig.value = fn || {}
+    const src = s || {}
+    providers.value = (src.providers || []).slice()
+    const w = src.score_weights || {}
+    weights.value = {
+      title: w.title != null ? Number(w.title) : 40,
+      artist: w.artist != null ? Number(w.artist) : 30,
+      cover: w.cover != null ? Number(w.cover) : 16,
+      lyrics: w.lyrics != null ? Number(w.lyrics) : 14,
+    }
+    bitrate.value = src.preview_bitrate > 0 ? Number(src.preview_bitrate) : 96
+    transcodeFormats.value = (src.transcode_formats || []).slice()
+    dupPriority.value = src.duplicate_priority || 'quality'
+    retentionDays.value = src.history_retention_days != null ? Number(src.history_retention_days) : 30
+    libPath.value = (src.library_roots && src.library_roots.length) ? String(src.library_roots[0]) : ''
+    libLastApplied = libPath.value // 原 bindSetLibrary 的 lastApplied = 当前输入框值
+    fnStatusMsg.value = (fnConfig.value && fnConfig.value.logged_in ? '状态：已登录' : '状态：未登录 / 未配置') + ((fnConfig.value && fnConfig.value.error) ? (' · ' + String(fnConfig.value.error)) : '')
+    libStatusMsg.value = ''
+    libStatusClass.value = 'scrape-hint'
+    activeTab.value = 'lib'
+  }
+
+  let settingsOpenSeq = 0
   async function open() {
+    const seq = ++settingsOpenSeq
     settingsOpen.value = true
-    settingsLoading.value = true
     settingsError.value = ''
+    const hasCache = !!settings.value
+    // 已有缓存时先展示旧数据，后台并行刷新，避免每次打开都白屏等待
+    settingsLoading.value = !hasCache
     try {
-      const [s, fn] = await Promise.all([json(await api('/api/settings')), json(await api('/api/fnmusic/config'))])
-      settings.value = s || {}
-      fnConfig.value = fn || {}
-      const src = s || {}
-      providers.value = (src.providers || []).slice()
-      const w = src.score_weights || {}
-      weights.value = {
-        title: w.title != null ? Number(w.title) : 40,
-        artist: w.artist != null ? Number(w.artist) : 30,
-        cover: w.cover != null ? Number(w.cover) : 16,
-        lyrics: w.lyrics != null ? Number(w.lyrics) : 14,
-      }
-      bitrate.value = src.preview_bitrate > 0 ? Number(src.preview_bitrate) : 96
-      transcodeFormats.value = (src.transcode_formats || []).slice()
-      dupPriority.value = src.duplicate_priority || 'quality'
-      retentionDays.value = src.history_retention_days != null ? Number(src.history_retention_days) : 30
-      libPath.value = (src.library_roots && src.library_roots.length) ? String(src.library_roots[0]) : ''
-      libLastApplied = libPath.value // 原 bindSetLibrary 的 lastApplied = 当前输入框值
-      fnStatusMsg.value = (fnConfig.value && fnConfig.value.logged_in ? '状态：已登录' : '状态：未登录 / 未配置') + ((fnConfig.value && fnConfig.value.error) ? (' · ' + String(fnConfig.value.error)) : '')
-      libStatusMsg.value = ''
-      libStatusClass.value = 'scrape-hint'
-      activeTab.value = 'lib'
+      const [s, fn] = await Promise.all([
+        api('/api/settings').then(json),
+        api('/api/fnmusic/config').then(json),
+      ])
+      if (seq !== settingsOpenSeq || !settingsOpen.value) return
+      applySettingsResponse(s, fn)
     } catch (e) {
-      settingsError.value = '加载设置失败: ' + String((e && e.message) || e)
+      if (seq !== settingsOpenSeq || !settingsOpen.value) return
+      if (!hasCache) settingsError.value = '加载设置失败: ' + String((e && e.message) || e)
     } finally {
-      settingsLoading.value = false
+      if (seq === settingsOpenSeq) settingsLoading.value = false
     }
   }
 
