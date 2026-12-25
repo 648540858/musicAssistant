@@ -159,7 +159,6 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
             </div>
             <div class="fn-left-search"><input id="fnPlSearch" v-model="fnStore.fnPlQuery" placeholder="搜索歌单名称"></div>
             <div class="fn-error" id="fnPlBackupMsg" v-show="fnStore.plBackupMsg">{{ fnStore.plBackupMsg }}</div>
-            <div class="fn-error" id="fnFavBackupMsg" v-show="fnStore.favBackupMsg">{{ fnStore.favBackupMsg }}</div>
             <div class="fn-error" v-if="fnStore.fnStatus.error">{{ fnStore.fnStatus.error }}</div>
             <div class="fn-split-empty" v-if="!fnStore.fnStatus.configured">尚未配置飞牛音乐账号：请点击右上角“配置账号”完成登录。</div>
             <div id="fnSplitList" class="fn-split-list">
