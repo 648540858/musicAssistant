@@ -522,6 +522,8 @@ export const usePlayerStore = defineStore('player', () => {
       } catch (e) { /* noop */ }
     } catch (e) {
       if (s !== seq.value) return
+      loadingText.value = ''
+      loading.value = false
       const msg = '加载歌曲失败: ' + ((e && e.message) || e)
       errorText.value = msg
       setStatus('播放失败: ' + ((e && e.message) || e))
