@@ -111,7 +111,7 @@ function openHistory() { historyStore.openModal() }
         </div>
         <div class="settings-content" id="setContent" ref="contentEl">
           <!-- 音乐库目录 -->
-          <div class="settings-section" data-tab="lib" ref="setSectionRef('lib')">
+          <div class="settings-section" data-tab="lib" :ref="setSectionRef('lib')">
             <div class="settings-title">音乐库目录</div>
             <div class="set-lib-row">
               <input id="setLibPath" v-model="settingsStore.libPath" placeholder="例如 /vol1/1000/音乐" @input="settingsStore.scheduleLibApply()" @blur="settingsStore.flushLibApply()">
@@ -121,7 +121,7 @@ function openHistory() { historyStore.openModal() }
             </div>
           </div>
           <!-- 飞牛账号配置 -->
-          <div class="settings-section" data-tab="fn" ref="setSectionRef('fn')">
+          <div class="settings-section" data-tab="fn" :ref="setSectionRef('fn')">
             <div class="settings-title">飞牛账号配置</div>
             <div class="settings-grid">
               <label>账号<input id="setFnUser" v-model="settingsStore.fnUser" placeholder="飞牛音乐独立账号"></label>
@@ -133,7 +133,7 @@ function openHistory() { historyStore.openModal() }
             </div>
           </div>
           <!-- 刮削数据库 + 打分权重 -->
-          <div class="settings-section" data-tab="scrape" ref="setSectionRef('scrape')">
+          <div class="settings-section" data-tab="scrape" :ref="setSectionRef('scrape')">
             <div class="settings-title">使用的刮削数据库</div>
             <div class="settings-check-list">
               <label v-for="p in settingsStore.availableProviders" :key="p.id" class="settings-check">
@@ -151,7 +151,7 @@ function openHistory() { historyStore.openModal() }
             <div class="modal-actions" style="margin-top:10px"><span id="setScrapeStatus" class="scrape-hint">{{ settingsStore.scrapeStatus }}</span></div>
           </div>
           <!-- 音频：转码格式 / 码率 / 重复保留策略 -->
-          <div class="settings-section" data-tab="audio" ref="setSectionRef('audio')">
+          <div class="settings-section" data-tab="audio" :ref="setSectionRef('audio')">
             <div class="settings-title">转码播放格式</div>
             <div class="settings-check-list">
               <label v-for="fm in settingsStore.transcodeFormatOptions" :key="fm" class="settings-check">
@@ -174,7 +174,7 @@ function openHistory() { historyStore.openModal() }
             <div class="settings-hint" id="setDupPriorityDesc">{{ settingsStore.dupPriorityDesc }}。用于「重复检测」的建议保留推荐，仍可手动调整勾选。</div>
           </div>
           <!-- 日志与历史 + 自动清理 -->
-          <div class="settings-section" data-tab="log" ref="setSectionRef('log')">
+          <div class="settings-section" data-tab="log" :ref="setSectionRef('log')">
             <div class="settings-title">日志与历史</div>
             <div class="modal-actions" style="margin-top:0">
               <button id="setLogsBtn" @click="openLogs()"><i class="iconfont ri-file-text-line"></i> 查看日志</button>
