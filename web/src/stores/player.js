@@ -106,7 +106,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentAudioPath.value && !open.value && !loading.value) return false
     return true
   })
-  const paused = computed(() => (audio ? audio.paused : true))
+  const paused = ref(true) // audio 非响应式，需在 play/pause 事件里同步
   const titleText = computed(() => {
     const d = data.value || {}
     const s = d.song || {}, tag = d.tag || {}
@@ -153,6 +153,7 @@ export const usePlayerStore = defineStore('player', () => {
   function init() {
     audio = document.getElementById('sharedAudio')
     if (!audio) return
+    paused.value = audio.paused
     audio.addEventListener('loadedmetadata', () => { updateProgress(); updateLyricHighlight(true) })
     audio.addEventListener('durationchange', () => { updateProgress() })
     audio.addEventListener('timeupdate', () => {
@@ -167,15 +168,16 @@ export const usePlayerStore = defineStore('player', () => {
       updateProgress()
       updateLyricHighlight(true)
     })
-    audio.addEventListener('play', () => { updatePlayBtn() })
-    audio.addEventListener('playing', () => { loading.value = false; recoveryAttempts = 0; updatePlayBtn() })
+    audio.addEventListener('play', () => { paused.value = false; updatePlayBtn() })
+    audio.addEventListener('playing', () => { paused.value = false; loading.value = false; recoveryAttempts = 0; updatePlayBtn() })
     audio.addEventListener('waiting', () => { if (open.value) { loading.value = true; updatePlayBtn() } })
-    audio.addEventListener('canplay', () => { if (open.value && !audio.paused) { loading.value = false; updatePlayBtn() } })
+    audio.addEventListener('canplay', () => { if (open.value && !audio.paused) { loading.value = false; paused.value = false; updatePlayBtn() } })
     audio.addEventListener('pause', () => {
       if (isFinite(audio.currentTime) && audio.currentTime > 0) lastAudioTime = audio.currentTime
+      paused.value = true
       updatePlayBtn()
     })
-    audio.addEventListener('ended', () => { loading.value = false; updatePlayBtn() })
+    audio.addEventListener('ended', () => { paused.value = true; loading.value = false; updatePlayBtn() })
     audio.addEventListener('error', () => {
       loading.value = false
       updatePlayBtn()
