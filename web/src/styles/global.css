@@ -712,10 +712,29 @@ body.fn-ready .fn-fav-btn,body.fn-ready .fn-addpl-btn{display:inline-flex}
 .settings-hint{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.6}
 .modal-box.modal-fixed{width:min(880px,94vw);height:min(600px,86vh);max-height:none}
 .modal-box.modal-fixed .modal-body{padding:0;overflow:hidden;display:flex;flex:1;min-height:0}
-.modal-body:has(> .ma-loading:only-child){display:flex;align-items:center;justify-content:center}
+.modal-body:has(> .ma-loading:only-child),
+.modal-body:has(> .fn-loading:only-child),
+.modal-body:has(> .settings-loading:only-child){display:flex;align-items:center;justify-content:center;min-height:240px}
+.modal-body:has(> .ma-loading:only-child) > .ma-loading{padding:0}
 .modal-box.modal-full{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;box-shadow:none}
 .modal-box.modal-fn{width:min(1080px,94vw);height:min(720px,88vh);max-height:none}
 .modal-box.modal-trash{height:min(640px,86vh);max-height:none}
+.modal-box.modal-trash .modal-body{display:flex;flex-direction:column;overflow:hidden;min-height:0}
+.modal-box.modal-trash #trashListBox{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+/* 弹窗内列表区域加载态：居中显示 */
+.items:has(> .ma-loading:only-child),
+.hist-list:has(> .ma-loading:only-child),
+.logview:has(> .ma-loading:only-child),
+.scrape-results:has(> .ma-loading:only-child),
+.fn-split-right-body:has(> .ma-loading:only-child){display:flex;align-items:center;justify-content:center;min-height:180px}
+.items:has(> .ma-loading:only-child) > .ma-loading,
+.hist-list:has(> .ma-loading:only-child) > .ma-loading,
+.logview:has(> .ma-loading:only-child) > .ma-loading,
+.scrape-results:has(> .ma-loading:only-child) > .ma-loading,
+.fn-split-right-body:has(> .ma-loading:only-child) > .ma-loading{padding:0}
+.fn-loading{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);font-size:13px;padding:18px 8px;min-height:220px}
+.fn-manager-body:has(> .fn-loading:only-child){display:flex;align-items:center;justify-content:center;padding:0}
+.fn-manager-body:has(> .fn-loading:only-child) > .fn-loading{flex:1;min-height:0}
 .fn-split-body{display:flex;flex:1;min-height:0;padding:0;overflow:hidden}
 .fn-split-left{flex:0 0 auto;width:min(320px,38vw);display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);background:var(--panel2);overflow:hidden}
 .fn-left-search{flex:0 0 auto;padding:8px 8px 6px;border-bottom:1px solid var(--border)}
