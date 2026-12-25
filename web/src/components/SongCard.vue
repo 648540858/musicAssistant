@@ -1,15 +1,28 @@
 <script setup>
 // 单张歌曲卡片（原 buildCard js:3894-3945 移植）。
 // 封面：hasCover 时先显示 .cover-loading 占位动画，img 加载完成则移除；失败/无封面显示 .cover-placeholder 图标。
-// 脚部按钮按任务规格：播放 / 编辑 / 刮削 / 下载（原版脚部为收藏/加入歌单/下载/编辑/删除，差异见交付说明）。
+// 脚部按钮照抄原版：收藏（fn-fav-btn）/ 加入歌单（fn-addpl-btn）/ 下载（download-btn）/ 编辑（edit-btn）/ 删除（edit-btn del-btn）。
 import { ref, computed } from 'vue'
-import { base } from '../api/client.js'
+import { api, json, base } from '../api/client.js'
+import { setStatus } from '../composables/useToast.js'
+import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { useSongsStore } from '../stores/songs.js'
+import { useFnMusicStore } from '../stores/fnmusic.js'
+import { useEditStore } from '../stores/edit.js'
 
 const props = defineProps({
   song: { type: Object, required: true },
   selected: { type: Boolean, default: false },
 })
-const emit = defineEmits(['select', 'play', 'edit', 'scrape'])
+const emit = defineEmits(['select', 'play', 'edit'])
+
+const songsStore = useSongsStore()
+const fnStore = useFnMusicStore()
+const editStore = useEditStore()
+
+const path = computed(() => props.song.path || '')
+// 飞牛收藏状态（原 fnIsFavorite / refreshFnFavoriteUI 更新 .fn-fav-btn）
+const favNow = computed(() => !!fnStore.isFavorite(path.value))
 
 // 封面状态：loading（占位动画）→ ok（图片已加载）；empty/error → 图标占位
 const coverState = ref(props.song.hasCover ? 'loading' : 'empty')
@@ -27,15 +40,56 @@ const artistMissing = props.song.unknownArtist || !artistRaw || artistRaw === '�
 const albumMissing = !String(props.song.album || '').trim()
 const yearMissing = !String(props.song.year || '').trim()
 
-// 原 initCardDelegation（js:4088-4110）：点击按钮/链接等交互元素时不触发卡片选中
+// 原 initCardDelegation：点击按钮/链接等交互元素时不触发卡片选中
 function onCardClick(ev) {
   if (ev.target.closest && ev.target.closest('button,a,input,select,textarea,label')) return
   emit('select', props.song.path || '')
 }
 
-// 下载：直接触发浏览器下载（原为 <a download>，见交付说明差异②）
-function onDownload() {
-  window.location.href = base + '/api/download?path=' + encodeURIComponent(props.song.path || '')
+// 下载：原为 <a download>（照抄 buildCard bDl）
+const downloadHref = computed(() => base + '/api/download?path=' + encodeURIComponent(path.value))
+
+// 收藏（原 toggleFnFavorite js:2724；未配置时由 toggleFavorite 打开配置弹窗）
+function onToggleFav() {
+  if (!path.value) return
+  songsStore.selectSong(path.value, false) // 原 delegation: act!=='play' && p → selectCard(p, false)
+  fnStore.toggleFavorite(path.value)
+}
+
+// 加入歌单（原 openFnPlaylistPicker js:3504；未配置时打开配置弹窗）
+function onAddPlaylist() {
+  if (!path.value) return
+  songsStore.selectSong(path.value, false)
+  songsStore.cacheSong(path.value, props.song) // picker 视图「当前歌曲」文案取缓存（原 songCache[p]）
+  editStore.openPlaylistPickerFor(path.value)
+}
+
+// 移入回收站（原 deleteCurrentSong js:4426）
+async function onDelete() {
+  const p = path.value
+  if (!p) return
+  const name = props.song.title || p
+  songsStore.selectSong(p, false)
+  const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', {
+    title: '移入回收站',
+    okText: '移入回收站',
+  })
+  if (!ok) return
+  const focusPath = songsStore.pickSelectionBeforeDelete([p])
+  setStatus('正在移入回收站...')
+  try {
+    const r = await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' })
+    const j = await json(r)
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status))
+    songsStore.removeSongs([p]) // applyDeletedPaths
+    setStatus('已移入回收站: ' + p)
+    if (focusPath && focusPath !== p) songsStore.selectSong(focusPath, true)
+    else songsStore.selectSong('', false)
+  } catch (e) {
+    const msg = String((e && e.message) || e)
+    setStatus('删除失败: ' + msg)
+    appAlert('删除失败: ' + msg)
+  }
 }
 </script>
 
@@ -58,10 +112,12 @@ function onDownload() {
       <div class="al" :class="{ missing: albumMissing }">{{ albumMissing ? '未知专辑' : props.song.album }}</div>
       <div class="yr" :class="{ missing: yearMissing }">{{ yearMissing ? '未知年份' : props.song.year }}</div>
       <div class="card-foot">
-        <button class="play-btn" type="button" title="播放" @click.stop="emit('play', song.path || '')"><i class="iconfont ri-play-fill"></i></button>
+        <button class="card-icon-btn card-fav-btn fn-fav-btn" :class="{ active: favNow }" type="button"
+          :title="favNow ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click.stop="onToggleFav()"><i class="iconfont" :class="favNow ? 'ri-heart-fill' : 'ri-heart-line'"></i></button>
+        <button class="card-icon-btn fn-addpl-btn" type="button" title="添加到飞牛歌单" @click.stop="onAddPlaylist()"><i class="iconfont ri-play-list-add-line"></i></button>
+        <a class="download-btn" :href="downloadHref" :download="song.title || 'song'" title="下载原始音频文件"><i class="iconfont ri-download-2-line"></i></a>
         <button class="edit-btn" type="button" title="编辑" @click.stop="emit('edit', song.path || '')"><i class="iconfont ri-edit-line"></i></button>
-        <button class="edit-btn" type="button" title="刮削" @click.stop="emit('scrape', song.path || '')"><i class="iconfont ri-magic-line"></i></button>
-        <button class="download-btn" type="button" title="下载原始音频文件" @click="onDownload()"><i class="iconfont ri-download-2-line"></i></button>
+        <button class="edit-btn del-btn" type="button" title="移入回收站" @click.stop="onDelete()"><i class="iconfont ri-delete-bin-line"></i></button>
       </div>
     </div>
   </div>

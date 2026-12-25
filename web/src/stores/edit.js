@@ -72,6 +72,7 @@ export const useEditStore = defineStore('edit', () => {
   const pickerName = ref('')
   const pickerCreating = ref(false) // fnCreatePlBtn2.disabled
   const pickerPlaylists = ref([])
+  const pickerFromCard = ref(false) // 卡片「加入歌单」独立打开：关闭时直接关闭弹窗，不回编辑视图
 
   // ---- 计算属性 ----
   const coverPreviewUrl = computed(() => {
@@ -158,6 +159,7 @@ export const useEditStore = defineStore('edit', () => {
     editDraft.value = null
     lyricsLoadError.value = ''
     view.value = 'edit'
+    pickerFromCard.value = false
     songsStore.selectSong(p, false) // selectCard(p, false)
     path.value = p
     song.value = cached
@@ -468,7 +470,27 @@ export const useEditStore = defineStore('edit', () => {
       pickerLoading.value = false
     }
   }
-  function closePicker() { view.value = 'edit' }
+  function closePicker() {
+    if (pickerFromCard.value) {
+      // 原 openFnPlaylistPicker 为独立弹窗：成功后/关闭即 closeModal()
+      pickerFromCard.value = false
+      view.value = 'edit'
+      open.value = false
+      return
+    }
+    view.value = 'edit'
+  }
+
+  // 卡片「加入歌单」入口（原 openFnPlaylistPicker js:3504 独立弹窗语义；复用 picker 视图）
+  async function openPlaylistPickerFor(p) {
+    const pp = String(p || '')
+    if (!fnStore.fnStatus.configured) { fnStore.openConfig(); return }
+    if (!pp) return
+    path.value = pp
+    pickerFromCard.value = true
+    open.value = true
+    await openPlaylistPicker()
+  }
 
   // 新建歌单并添加（原 fnCreatePlBtn2 onclick js:3521）
   async function pickerCreateAndAdd() {
@@ -494,7 +516,7 @@ export const useEditStore = defineStore('edit', () => {
     return t
   }
   function getCoverCandidate() { return editCoverFromCandidate.value }
-  function closeEdit() { open.value = false; view.value = 'edit' }
+  function closeEdit() { open.value = false; view.value = 'edit'; pickerFromCard.value = false }
 
   // 复制文件路径（原 editPathCopyBtn onclick js:4364）
   function copyPath() {
@@ -515,7 +537,7 @@ export const useEditStore = defineStore('edit', () => {
     openEdit, saveDraft, fieldBaseline, resetField, uploadCover, saveEdit,
     selectEditCandidate, applyCandidateFieldsToEdit, scrapeIntoEdit, playPreview,
     backToEdit, refreshAfterPlayerScrape, deleteSong, fnToggleFavorite,
-    openPlaylistPicker, closePicker, pickerCreateAndAdd, pickerAddTo,
+    openPlaylistPicker, openPlaylistPickerFor, closePicker, pickerCreateAndAdd, pickerAddTo,
     isEditOpenFor, readEditFormTag, getCoverCandidate, closeEdit, copyPath,
   }
 })

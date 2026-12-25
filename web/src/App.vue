@@ -70,20 +70,13 @@ setPlayerHooks({ edit: editStore, scrape: scrapeStore, fn: fnStore })
 
 // 编辑入口（原歌曲卡片/目录树/统计明细点击 → openEditModal）
 function editPath(p) { if (p) editStore.openEdit(p) }
-// 刮削入口：照抄 player 预填模式，用列表缓存预填搜索表单，context='edit'（选中候选回填编辑表单）
-function scrapePath(p) {
-  const s = songsStore.getCachedSong(p) || {}
-  scrapeStore.openScrapeResults(p, 'edit', {
-    title: s.title || '', artist: s.artist || '', album: s.album || '',
-    year: s.year || '', track: s.track || '', disc: s.disc || '',
-  })
-}
 function playPath(path) { if (path) playerStore.openSong(path) }
 
 onMounted(() => {
   initTheme()
   installModalDrag()
   songsStore.load() // 原 load()（js:3552）的首次加载部分
+  fnStore.loadState() // 原 load() 内 loadFnMusicState(false)：加载飞牛状态/收藏（决定卡片 fn 按钮显隐与收藏态）
 })
 </script>
 
@@ -100,7 +93,7 @@ onMounted(() => {
         @trash="trashStore.openModal()"
         @settings="settingsStore.open()" />
       <div id="status" class="status">{{ statusText }}</div>
-      <SongCardList @play="playPath" @edit="editPath" @scrape="scrapePath" />
+      <SongCardList @play="playPath" @edit="editPath" />
     </div>
   </div>
   <ArtistSidebar />

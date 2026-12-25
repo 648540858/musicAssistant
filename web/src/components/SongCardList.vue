@@ -7,7 +7,7 @@ import { useSongsStore } from '../stores/songs.js'
 import SongCard from './SongCard.vue'
 import Loading from './Loading.vue'
 
-const emit = defineEmits(['play', 'edit', 'scrape'])
+const emit = defineEmits(['play', 'edit'])
 const store = useSongsStore()
 
 let scrollTick = false
@@ -73,7 +73,7 @@ const pagerInfo = computed(() => {
     <Loading v-if="store.listLoading && store.songs.length === 0" text="加载歌曲列表..." />
     <Loading v-else-if="store.listLoading" text="加载更多歌曲..." />
     <SongCard v-for="s in store.songs" :key="s.path" :song="s" :selected="store.selectedPath === s.path"
-      @select="store.selectSong($event)" @play="emit('play', $event)" @edit="emit('edit', $event)" @scrape="emit('scrape', $event)" />
+      @select="store.selectSong($event)" @play="emit('play', $event)" @edit="emit('edit', $event)" />
     <div v-if="!store.listLoading && store.loadError && store.songs.length === 0" class="warn" style="grid-column:1/-1;padding:20px">加载歌曲列表失败: {{ store.loadError }}</div>
     <div v-else-if="!store.listLoading && !store.loadError && store.songs.length === 0" class="ma-loading"><span>暂无歌曲</span></div>
   </div>
