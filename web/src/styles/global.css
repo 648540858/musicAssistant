@@ -336,7 +336,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .hist-empty{text-align:center;padding:34px 10px;color:var(--muted)}
 .hist-empty .iconfont{font-size:34px;display:block;margin-bottom:8px;opacity:.6}
 .bt-progress-wrap{margin-top:10px}
-.fn-import-progress{margin:10px 16px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}
+.fn-import-progress{margin:8px 12px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel2)}
 .bt-progressbar{height:10px;border-radius:999px;background:var(--panel-deep);border:1px solid var(--border);overflow:hidden}
 .bt-progressfill{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#4d86d8,#8bb4ff);transition:width .25s ease}
 .stat-section-title{font-size:13px;font-weight:700;margin:14px 0 6px}

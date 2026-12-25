@@ -13,6 +13,9 @@ import (
 const (
 	fnPlaylistBackupFormat  = "musicassistant-fnmusic-playlists"
 	fnFavoritesBackupFormat = "musicassistant-fnmusic-favorites"
+	// fnImportConcurrency bounds concurrent fnOS lookups/writes during a backup
+	// import so large imports finish much faster without overwhelming the NAS.
+	fnImportConcurrency = 6
 )
 
 type FnBackupTrack struct {
@@ -425,22 +428,53 @@ func (s *FnMusicService) runPlaylistImport(backup FnPlaylistBackup) FnPlaylistIm
 			continue
 		}
 		result.PlaylistsCreated++
+		type resolvedTrack struct {
+			label string
+			info  FnTrackInfo
+			err   error
+		}
+		resolved := make([]resolvedTrack, len(item.Tracks))
+		if len(item.Tracks) > 0 {
+			jobs := make(chan int)
+			var wg sync.WaitGroup
+			workers := fnImportConcurrency
+			if workers > len(item.Tracks) {
+				workers = len(item.Tracks)
+			}
+			for w := 0; w < workers; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for idx := range jobs {
+						bt := item.Tracks[idx]
+						label := fnBackupTrackLabel(bt)
+						fnImportJobs.update("playlists", func(st *fnImportJobStatus) {
+							st.Current = "歌单《" + name + "》：" + label
+						})
+						info, rerr := s.resolveBackupTrack(bt)
+						resolved[idx] = resolvedTrack{label: label, info: info, err: rerr}
+						fnImportJobs.update("playlists", func(st *fnImportJobStatus) {
+							st.Processed++
+							if rerr != nil {
+								st.Errors++
+							}
+						})
+					}
+				}()
+			}
+			for idx := range item.Tracks {
+				jobs <- idx
+			}
+			close(jobs)
+			wg.Wait()
+		}
 		guids := []string{}
-		for _, bt := range item.Tracks {
-			label := fnBackupTrackLabel(bt)
-			info, rerr := s.resolveBackupTrack(bt)
-			fnImportJobs.update("playlists", func(st *fnImportJobStatus) {
-				st.Current = "歌单《" + name + "》：" + label
-				st.Processed++
-				if rerr != nil {
-					st.Errors++
-				}
-			})
-			if rerr != nil {
-				result.TracksUnmatched = append(result.TracksUnmatched, label)
+		for _, rt := range resolved {
+			if rt.err != nil || strings.TrimSpace(rt.info.GUID) == "" {
+				result.TracksUnmatched = append(result.TracksUnmatched, rt.label)
 				continue
 			}
-			guids = append(guids, info.GUID)
+			guids = append(guids, rt.info.GUID)
 		}
 		if len(guids) > 0 {
 			if err := s.AddPlaylistTracks(guid, guids); err != nil {
@@ -516,38 +550,93 @@ func (s *FnMusicService) runFavoritesImport(backup FnFavoritesBackup) FnFavorite
 			}
 		}
 	}
-	for _, bt := range backup.Favorites {
-		label := fnBackupTrackLabel(bt)
-		// report advances the progress bar for every backup track, however it
-		// resolves (added, skipped, unmatched or failed).
-		report := func(failed bool) {
-			fnImportJobs.update("favorites", func(st *fnImportJobStatus) {
-				st.Current = label
-				st.Processed++
-				if failed {
-					st.Errors++
+	type favOutcome struct {
+		label     string
+		kind      string // unmatched | skipped | added | setError
+		errorText string
+	}
+	outcomes := make([]favOutcome, len(backup.Favorites))
+	if len(backup.Favorites) > 0 {
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		var existingMu sync.Mutex
+		workers := fnImportConcurrency
+		if workers > len(backup.Favorites) {
+			workers = len(backup.Favorites)
+		}
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					bt := backup.Favorites[idx]
+					label := fnBackupTrackLabel(bt)
+					fnImportJobs.update("favorites", func(st *fnImportJobStatus) {
+						st.Current = label
+					})
+					// report advances the progress bar for every backup track,
+					// however it resolves (added, skipped, unmatched or failed).
+					report := func(failed bool) {
+						fnImportJobs.update("favorites", func(st *fnImportJobStatus) {
+							st.Processed++
+							if failed {
+								st.Errors++
+							}
+						})
+					}
+					info, err := s.resolveBackupTrack(bt)
+					if err != nil || strings.TrimSpace(info.GUID) == "" {
+						outcomes[idx] = favOutcome{label: label, kind: "unmatched"}
+						report(true)
+						continue
+					}
+					existingMu.Lock()
+					already := existing[info.GUID]
+					if !already {
+						// Reserve the GUID so concurrent duplicate backup rows
+						// don't call SetFavorite twice.
+						existing[info.GUID] = true
+					}
+					existingMu.Unlock()
+					if already {
+						outcomes[idx] = favOutcome{label: label, kind: "skipped"}
+						report(false)
+						continue
+					}
+					if serr := s.SetFavorite(info.GUID, true); serr != nil {
+						existingMu.Lock()
+						delete(existing, info.GUID)
+						existingMu.Unlock()
+						outcomes[idx] = favOutcome{
+							label:     label,
+							kind:      "setError",
+							errorText: fmt.Sprintf("收藏“%s”失败: %v", firstNonEmpty(bt.Title, bt.GUID), serr),
+						}
+						report(true)
+						continue
+					}
+					outcomes[idx] = favOutcome{label: label, kind: "added"}
+					report(false)
 				}
-			})
+			}()
 		}
-		info, err := s.resolveBackupTrack(bt)
-		if err != nil || info.GUID == "" {
-			report(true)
-			result.Unmatched = append(result.Unmatched, label)
-			continue
+		for idx := range backup.Favorites {
+			jobs <- idx
 		}
-		if existing[info.GUID] {
-			report(false)
+		close(jobs)
+		wg.Wait()
+	}
+	for _, o := range outcomes {
+		switch o.kind {
+		case "unmatched":
+			result.Unmatched = append(result.Unmatched, o.label)
+		case "skipped":
 			result.SkippedAlready++
-			continue
+		case "added":
+			result.Added++
+		case "setError":
+			result.Errors = append(result.Errors, o.errorText)
 		}
-		if serr := s.SetFavorite(info.GUID, true); serr != nil {
-			report(true)
-			result.Errors = append(result.Errors, fmt.Sprintf("收藏“%s”失败: %v", firstNonEmpty(bt.Title, bt.GUID), serr))
-			continue
-		}
-		report(false)
-		existing[info.GUID] = true
-		result.Added++
 	}
 	if result.Added > 0 {
 		s.invalidateFavorites()

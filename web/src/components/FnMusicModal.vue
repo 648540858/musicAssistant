@@ -152,13 +152,6 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
         </div>
         <input type="file" id="fnPlImportFile" ref="plImportFile" accept=".json,application/json" style="display:none" @change="onPlImportChange">
         <input type="file" id="fnFavImportFile" ref="favImportFile" accept=".json,application/json" style="display:none" @change="onFavImportChange">
-        <div id="fnImportProgress" class="bt-progress-wrap fn-import-progress" v-show="fnStore.importProgVisible">
-          <div style="display:flex;align-items:center;gap:8px">
-            <div class="bt-progressbar" style="flex:1"><span id="fnImportProgFill" class="bt-progressfill" :style="{ width: fnStore.importProgPct + '%' }"></span></div>
-            <span id="fnImportProgPct" style="font-size:12px;font-weight:700;min-width:42px;text-align:right">{{ fnStore.importProgPct }}%</span>
-          </div>
-          <div id="fnImportProgInfo" class="muted" style="font-size:12px;margin-top:6px">{{ fnStore.importProgInfo }}</div>
-        </div>
         <div class="fn-manager-body fn-split-body">
           <!-- 左侧：收藏置顶 + 歌单列表 -->
           <div class="fn-split-left">
@@ -207,6 +200,13 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
                 <button v-if="fnStore.fnSelKind === 'pl'" type="button" id="fnRightDelBtn" class="danger iconbtn" title="删除该歌单" :disabled="fnStore.deletePlBusy" :aria-busy="fnStore.deletePlBusy" @click="onDeletePlaylist()"><span v-if="fnStore.deletePlBusy" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i></button>
               </div>
             </div>
+        <div id="fnImportProgress" class="bt-progress-wrap fn-import-progress" v-show="fnStore.importProgVisible">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div class="bt-progressbar" style="flex:1"><span id="fnImportProgFill" class="bt-progressfill" :style="{ width: fnStore.importProgPct + '%' }"></span></div>
+            <span id="fnImportProgPct" style="font-size:12px;font-weight:700;min-width:42px;text-align:right">{{ fnStore.importProgPct }}%</span>
+          </div>
+          <div id="fnImportProgInfo" class="muted" style="font-size:12px;margin-top:6px">{{ fnStore.importProgInfo }}</div>
+        </div>
             <div class="fn-split-search"><div class="fn-pl-form"><input id="fnRightSearch" :value="fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery" placeholder="搜索歌名 / 歌手 / 专辑" @input="onRightSearch($event.target.value)"></div></div>
             <div class="fn-split-right-body" id="fnRightListBody">
               <Loading v-if="fnStore.fnTracksLoading && fnStore.fnSelKind === 'pl'" text="加载歌曲..." />

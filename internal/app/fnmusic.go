@@ -280,6 +280,7 @@ type FnMusicService struct {
 	client       *http.Client
 
 	cacheMu       sync.Mutex
+	libraryLoadMu sync.Mutex
 	favorites     []FnTrackInfo
 	favoritesAt   time.Time
 	libraryByPath map[string]FnTrackInfo
@@ -1198,6 +1199,10 @@ func (s *FnMusicService) invalidateFavorites() {
 }
 
 func (s *FnMusicService) ensureLibraryLocked(force bool) error {
+	// Serialize library refreshes so concurrent imports don't all trigger a
+	// full /track/list crawl at once when the cache is cold or expired.
+	s.libraryLoadMu.Lock()
+	defer s.libraryLoadMu.Unlock()
 	now := time.Now()
 	s.cacheMu.Lock()
 	if !force && s.libraryByPath != nil && now.Sub(s.libraryAt) < 5*time.Minute {
