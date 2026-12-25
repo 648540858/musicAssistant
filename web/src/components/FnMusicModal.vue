@@ -40,7 +40,7 @@ function onFavImportChange() {
   const f = favImportFile.value && favImportFile.value.files && favImportFile.value.files[0]
   if (!f) return
   readTextFile(f, (text) => fnStore.importFavoritesText(text))
-  if (fnStore.favBackupMsg) { /* 消息由 store 管理 */ }
+  // 导入进度由进度条展示，不再重复提示
 }
 
 // 新建歌单提示（原 fnOpenNewPlaylistPrompt js:2530-2541：独立弹窗→内联 mini 弹窗）
@@ -158,7 +158,6 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
               <button type="button" id="fnLeftImportPlBtn" class="iconbtn" title="从备份 JSON 导入歌单" :disabled="fnStore.importBusy" :aria-busy="fnStore.plImportBusy" @click="openFilePicker('pl')"><span v-if="fnStore.plImportBusy" class="ma-spinner"></span><i v-else class="iconfont ri-upload-2-line"></i></button>
             </div>
             <div class="fn-left-search"><input id="fnPlSearch" v-model="fnStore.fnPlQuery" placeholder="搜索歌单名称"></div>
-            <div class="fn-error" id="fnPlBackupMsg" v-show="fnStore.plBackupMsg">{{ fnStore.plBackupMsg }}</div>
             <div class="fn-error" v-if="fnStore.fnStatus.error">{{ fnStore.fnStatus.error }}</div>
             <div class="fn-split-empty" v-if="!fnStore.fnStatus.configured">尚未配置飞牛音乐账号：请点击右上角“配置账号”完成登录。</div>
             <div id="fnSplitList" class="fn-split-list">
