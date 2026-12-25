@@ -265,6 +265,9 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
 </template>
 
 <style scoped>
-.fn-newpl-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); z-index: 2000; }
-.fn-newpl-box { background: var(--bg, #1e1e2e); border-radius: 12px; padding: 18px 20px; min-width: 280px; }
+.fn-newpl-overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--overlay, rgba(0,0,0,.45)); z-index: 2000; backdrop-filter: blur(2px); }
+.fn-newpl-box { width: min(360px, 90vw); background: var(--modal-bg, #1e1e2e); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; box-shadow: 0 12px 32px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.05); }
+.fn-newpl-box .formrow{margin:8px 0}
+.fn-newpl-box .modal-actions{margin-top:14px}
+.fn-newpl-box .modal-actions button{min-width:76px;justify-content:center}
 </style>
