@@ -180,7 +180,7 @@ function openHistory() { historyStore.openModal() }
               <button id="setLogsBtn" @click="openLogs()"><i class="iconfont ri-file-text-line"></i> 查看日志</button>
               <button id="setHistoryBtn" @click="openHistory()"><i class="iconfont ri-history-line"></i> 操作历史</button>
             </div>
-            <div class="settings-title" style="margin-top:12px">自动清理</div>
+            <div class="settings-title">自动清理</div>
             <div class="settings-hint" style="margin-bottom:6px">按「移入回收站 / 记录操作」的时间，自动清理过期的操作记录与回收站文件；选「不自动清理」则永不自动清理。清空操作历史只删除记录，回收站文件不受影响。保存后清理会延后执行，避免误选导致立即清理。</div>
             <div class="settings-check-list">
               <label v-for="rd in settingsStore.retentionOptions" :key="rd" class="settings-check">
