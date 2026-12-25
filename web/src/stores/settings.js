@@ -5,7 +5,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, json, base } from '../api/client.js'
-import { toastShow } from '../composables/useToast.js'
+import { showToast, setStatus } from '../composables/useToast.js'
 
 // 飞牛宿主文件选择 SDK 惰性单例（原 trimSDKPromise/getTrimSDK js:7419-7429 照抄）
 let trimSDKPromise = null
@@ -140,7 +140,7 @@ export const useSettingsStore = defineStore('settings', () => {
       scrapeSaving = false
       const msg = String((e && e.message) || e)
       scrapeStatus.value = '保存失败: ' + msg
-      toastShow('保存刮削设置失败: ' + msg)
+      showToast('保存刮削设置失败: ' + msg)
     }
   }
 
@@ -169,7 +169,7 @@ export const useSettingsStore = defineStore('settings', () => {
       audioSaving = false
       const msg = String((e && e.message) || e)
       audioStatus.value = '保存失败: ' + msg
-      toastShow('保存播放设置失败: ' + msg)
+      showToast('保存播放设置失败: ' + msg)
     }
   }
 
@@ -189,12 +189,12 @@ export const useSettingsStore = defineStore('settings', () => {
       await json(await api('/api/settings/history', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ history_retention_days: Number(retentionDays.value) }) }))
       histSaving = false
       histStatus.value = '已保存'
-      toastShow('清理设置已保存；清理将延后执行，避免误选导致立即清理')
+      showToast('清理设置已保存；清理将延后执行，避免误选导致立即清理')
     } catch (e) {
       histSaving = false
       const msg = String((e && e.message) || e)
       histStatus.value = '保存失败: ' + msg
-      toastShow('保存清理设置失败: ' + msg)
+      showToast('保存清理设置失败: ' + msg)
     }
   }
 
@@ -203,7 +203,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const fnPass = ref('')
   async function fnLogin() {
     const user = String(fnUser.value || '').trim()
-    if (!user) { toastShow('请输入飞牛音乐账号'); return }
+    if (!user) { showToast('请输入飞牛音乐账号'); return }
     fnLoggingIn.value = true
     fnStatusMsg.value = '正在登录...'
     try {
@@ -212,13 +212,13 @@ export const useSettingsStore = defineStore('settings', () => {
       if (!j.ok) {
         const msg = (j && j.error) || '登录失败'
         fnStatusMsg.value = msg
-        toastShow('飞牛音乐登录失败: ' + msg)
+        showToast('飞牛音乐登录失败: ' + msg)
         return
       }
       fnStatusMsg.value = '状态：已登录'
       fnPass.value = ''
       fnConfig.value = { ...(fnConfig.value || {}), logged_in: true, username: user, error: '' }
-      toastShow('飞牛音乐登录成功')
+      showToast('飞牛音乐登录成功')
       // 原 loadFnMusicState(true)：刷新飞牛域 store（存在时才调用）
       try {
         const { useFnMusicStore } = await import('./fnmusic.js')
@@ -229,7 +229,7 @@ export const useSettingsStore = defineStore('settings', () => {
       fnLoggingIn.value = false
       const msg = String((e && e.message) || e)
       fnStatusMsg.value = msg
-      toastShow('飞牛音乐登录失败: ' + msg)
+      showToast('飞牛音乐登录失败: ' + msg)
     }
   }
 
@@ -238,7 +238,7 @@ export const useSettingsStore = defineStore('settings', () => {
   let libLastApplied = ''
   async function applyLibraryPath(v, doneMsg, force) {
     const val = String(v || '').trim()
-    if (!val) { if (force) toastShow('请输入音乐库目录路径'); return }
+    if (!val) { if (force) showToast('请输入音乐库目录路径'); return }
     if (!force && val === libLastApplied) return // 与已应用目录相同：不重复触发扫描
     if (libApplying.value) return
     libApplying.value = true
@@ -250,8 +250,11 @@ export const useSettingsStore = defineStore('settings', () => {
       libStatusMsg.value = ''
       libLastApplied = val
       libPath.value = val
-      toastShow(doneMsg || ('音乐库目录已更新: ' + roots.join('；')))
+      showToast(doneMsg || ('音乐库目录已更新: ' + roots.join('；')))
       if (settings.value) settings.value.library_roots = roots
+      if (j.scan_warning) setStatus('音乐库目录已更新，但扫描启动失败: ' + j.scan_warning)
+      if (j.scan_started) setStatus('正在后台扫描新音乐库...')
+      else if (j.scan_busy) setStatus('已有扫描正在进行，新音乐库目录将在下次扫描生效')
       // 原 applyLibraryRoots 后续：通知曲库 store 重扫（存在时才调用）
       try {
         const { useSongsStore } = await import('./songs.js')
@@ -260,7 +263,9 @@ export const useSettingsStore = defineStore('settings', () => {
       } catch { /* 曲库 store 未就绪时跳过 */ }
     } catch (e) {
       libApplying.value = false
-      libStatusMsg.value = String((e && e.message) || e)
+      const msg = String((e && e.message) || e)
+      showToast('设置音乐库失败: ' + msg)
+      libStatusMsg.value = msg
       libStatusClass.value = 'scrape-hint warn'
     }
   }
@@ -302,8 +307,7 @@ export const useSettingsStore = defineStore('settings', () => {
   async function browseLibrary() {
     if (browseBusy.value) return
     browseBusy.value = true
-    libStatusMsg.value = '正在打开飞牛文件选择框...'
-    libStatusClass.value = 'scrape-hint'
+    setStatus('正在打开飞牛文件选择框...')
     try {
       const sdk = await getTrimSDK()
       // disabledPaths: [] —— 关键：SDK pickSharedFile 内部会用 fileAuthorization/prepare 返回的
@@ -321,9 +325,9 @@ export const useSettingsStore = defineStore('settings', () => {
         let raw = ''
         try { raw = JSON.stringify(pickPromise) } catch { raw = String(pickPromise) }
         if (!raw || raw === 'null' || raw === '[]' || raw === '{}' || raw === '""') {
-          libStatusMsg.value = '已取消选择'
+          setStatus('已取消选择')
         } else {
-          libStatusMsg.value = '选择框返回值未识别，请手动填写路径。原始返回: ' + raw.slice(0, 160)
+          setStatus('选择框返回值未识别，请手动填写路径。原始返回: ' + raw.slice(0, 160))
         }
         return
       }
@@ -331,10 +335,9 @@ export const useSettingsStore = defineStore('settings', () => {
       await applyLibraryPath(p, '音乐库目录已更新: ' + p)
     } catch (e) {
       const msg = String((e && e.message) || e)
-      if (msg === 'cancel' || msg === 'Cancelled') { libStatusMsg.value = '已取消选择'; return }
-      toastShow('打开飞牛文件选择框失败: ' + msg)
-      libStatusMsg.value = '文件选择失败: ' + msg
-      libStatusClass.value = 'scrape-hint warn'
+      if (msg === 'cancel' || msg === 'Cancelled') { setStatus('已取消选择'); return }
+      setStatus('文件选择失败: ' + msg)
+      showToast('打开飞牛文件选择框失败: ' + msg)
     } finally {
       browseBusy.value = false
     }

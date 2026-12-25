@@ -6,7 +6,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, json, base } from '../api/client.js'
-import { toastShow } from '../composables/useToast.js'
+import { showToast as toastShow } from '../composables/useToast.js'
 import { fmtBytes, fmtAudioTime } from '../utils/format.js'
 
 export const FN_PAGE_SIZE = 50

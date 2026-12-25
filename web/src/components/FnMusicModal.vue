@@ -9,7 +9,7 @@ import { useFnMusicStore, fnCoverUrl, fnTrackPlayPath } from '../stores/fnmusic.
 import { fmtBytes, fmtAudioTime } from '../utils/format.js'
 import { usePlayerStore } from '../stores/player.js'
 import { appConfirm, appAlert } from '../composables/useDialog.js'
-import { toastShow } from '../composables/useToast.js'
+import { showToast as toastShow } from '../composables/useToast.js'
 
 const fnStore = useFnMusicStore()
 const playerStore = usePlayerStore()
