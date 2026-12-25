@@ -2,7 +2,7 @@
 // 应用根组件（.app-layout > .main-content 骨架照抄 internal/app/web.go body()）。
 // 总装：曲库列表域 + 各弹窗/侧栏/播放器域组件全部挂载，入口事件接各 store。
 // 编辑/刮削域（EditModal/ScrapeModal + edit/scrape store）已接入并通过 setPlayerHooks 装配跨域钩子。
-import { onMounted } from 'vue'
+import { onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { installModalDrag } from './composables/useModalDrag.js'
 import { initTheme } from './composables/useTheme.js'
 import { statusText } from './composables/useToast.js'
@@ -72,12 +72,36 @@ setPlayerHooks({ edit: editStore, scrape: scrapeStore, fn: fnStore })
 function editPath(p) { if (p) editStore.openEdit(p) }
 function playPath(path) { if (path) playerStore.openSong(path) }
 
+// 工具条（标签行）与搜索栏一起置顶：sticky top 跟随 .hdr 实际高度与吸顶位置
+// （移植自旧 web.go 的 syncToolbarStickyTop）
+let toolbarResizeObserver = null
+function syncToolbarStickyTop() {
+  const hdr = document.querySelector('.hdr')
+  const tb = document.querySelector('.toolbar')
+  if (!hdr || !tb) return
+  const hdrTop = parseFloat(getComputedStyle(hdr).top) || 0
+  tb.style.top = (hdrTop + hdr.offsetHeight) + 'px'
+}
+function onWindowResizeSyncToolbar() { syncToolbarStickyTop() }
+
 onMounted(() => {
   initTheme()
   installModalDrag()
   artistsStore.init() // 原 load() 内 initArtistSidebar：PC 端默认展开歌手侧栏并预取统计
   songsStore.load() // 原 load()（js:3552）的首次加载部分
   fnStore.loadState() // 原 load() 内 loadFnMusicState(false)：加载飞牛状态/收藏（决定卡片 fn 按钮显隐与收藏态）
+  nextTick(syncToolbarStickyTop)
+  window.addEventListener('resize', onWindowResizeSyncToolbar)
+  const hdr = document.querySelector('.hdr')
+  if (hdr && typeof ResizeObserver !== 'undefined') {
+    toolbarResizeObserver = new ResizeObserver(syncToolbarStickyTop)
+    toolbarResizeObserver.observe(hdr)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onWindowResizeSyncToolbar)
+  if (toolbarResizeObserver) { toolbarResizeObserver.disconnect(); toolbarResizeObserver = null }
 })
 </script>
 
