@@ -6,6 +6,7 @@
 // modal-actions edit-bottom（删除文件/saveEditHint/取消/保存）。
 // 歌单选择视图（view==='picker'）照抄 openFnPlaylistPicker——原码复用 #modal，
 // 故本组件内视图切换而非独立弹窗。
+import { ref, watch } from 'vue'
 import ModalShell from './ModalShell.vue'
 import Loading from './Loading.vue'
 import { useEditStore, EDIT_FIELD_ROWS } from '../stores/edit.js'
@@ -15,6 +16,16 @@ import { useFnMusicStore, fnCoverUrl } from '../stores/fnmusic.js'
 const editStore = useEditStore()
 const songsStore = useSongsStore()
 const fnStore = useFnMusicStore()
+
+// 封面加载状态（避免封面图片加载期间显示空白）
+const coverImgLoading = ref(false)
+const coverImgError = ref(false)
+watch(() => editStore.coverImgSrc, (src) => {
+  coverImgError.value = false
+  coverImgLoading.value = !!src
+}, { immediate: true })
+function onCoverImgLoad() { coverImgLoading.value = false }
+function onCoverImgError() { coverImgLoading.value = false; coverImgError.value = true }
 
 // 封面文件选择（原 ed_coverFile.onchange js:4349-4353）
 function onCoverFile(e) {
@@ -38,8 +49,9 @@ function pickerSongLabel() {
         <div class="edit-left">
           <div class="edit-cover-wrap">
             <label class="edit-cover" id="ed_coverBox" for="ed_coverFile" title="点击选择封面图片">
-              <img v-if="editStore.coverImgSrc" id="ed_coverImg" :src="editStore.coverImgSrc" alt="cover">
-              <span v-else class="edit-cover-empty" id="ed_coverEmpty"><span>暂无封面</span><span class="edit-cover-upload">上传</span></span>
+              <img v-if="editStore.coverImgSrc && !coverImgError" id="ed_coverImg" :src="editStore.coverImgSrc" alt="cover" @load="onCoverImgLoad" @error="onCoverImgError">
+              <div v-if="coverImgLoading" class="edit-cover-loading"><span class="ma-spinner"></span><span>加载封面...</span></div>
+              <span v-else-if="!editStore.coverImgSrc || coverImgError" class="edit-cover-empty" id="ed_coverEmpty"><span>暂无封面</span><span class="edit-cover-upload">上传</span></span>
             </label>
             <button type="button" class="edit-reset-btn cover-reset-btn" data-reset-field="coverUrl" title="回滚为当前封面" aria-label="回滚封面为当前元数据" @click="editStore.resetField('coverUrl')"><i class="iconfont ri-rotate-ccw-line"></i></button>
           </div>

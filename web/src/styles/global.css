@@ -357,8 +357,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .cand-card .cl.no{color:var(--muted)}
 .edit-layout{display:grid;grid-template-columns:minmax(200px,300px) 1fr;gap:16px;align-items:start;margin:2px 0 14px}
 .edit-left{display:flex;flex-direction:column;gap:10px;min-width:0}
-.edit-cover{width:100%;aspect-ratio:1/1;border:1px solid var(--modal-border);border-radius:12px;background:var(--panel-deep);display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer}
+.edit-cover{position:relative;width:100%;aspect-ratio:1/1;border:1px solid var(--modal-border);border-radius:12px;background:var(--panel-deep);display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer}
 .edit-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.edit-cover-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted2);font-size:12px;background:var(--panel-deep)}
 .edit-cover-empty{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--muted2);font-size:12px}
 .edit-cover-upload{color:var(--accent);font-size:12px;text-decoration:underline;cursor:pointer}
 .edit-cover-input{position:absolute;width:1px;height:1px;opacity:0;margin:-1px;pointer-events:none}
