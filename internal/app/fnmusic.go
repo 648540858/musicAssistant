@@ -175,6 +175,9 @@ type FnTrackInfo struct {
 	Bitrate    int     `json:"bitrate,omitempty"`
 	SampleRate int     `json:"sampleRate,omitempty"`
 	BitDepth   int     `json:"bitDepth,omitempty"`
+	// 当前系统（本地曲库）中对应歌曲的封面元数据，前端据此使用 /api/cover 获取封面。
+	LocalHasCover bool  `json:"localHasCover"`
+	LocalUpdated  int64 `json:"localUpdated,omitempty"`
 }
 
 func (t FnTrackInfo) artistText() string { return normalizeArtist(t.Artist) }

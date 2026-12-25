@@ -538,8 +538,10 @@ export const useFnMusicStore = defineStore('fnmusic', () => {
     if (!p) return false
     const ps = usePlayerStore()
     for (const it of ps.queue) { if (it.path === p) return true }
-    const coverSrc = t.coverId ? fnCoverUrl(t.coverId, 200) : ''
-    ps.queueAdd({ path: p, title: t.title || '(无标题)', artist: t.artist || '未知歌手', album: t.album || '', duration: Number(t.duration) || 0, hasCover: !!t.coverId, coverSrc: coverSrc || null })
+    const coverSrc = t.localHasCover
+      ? (base + '/api/cover?path=' + encodeURIComponent(p) + '&t=' + encodeURIComponent(String(t.localUpdated || 0)))
+      : ''
+    ps.queueAdd({ path: p, title: t.title || '(无标题)', artist: t.artist || '未知歌手', album: t.album || '', duration: Number(t.duration) || 0, hasCover: !!t.localHasCover, coverSrc: coverSrc || null })
     return true
   }
 

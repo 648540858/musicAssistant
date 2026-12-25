@@ -3,10 +3,11 @@
 // renderFnRightHead js:2436-2638 移植）。左侧：收藏置顶+歌单列表；右侧：选中项歌曲列表（分页+搜索）。
 // 文件导入用隐藏 <input type=file> + FileReader（原 fnReadTextFile 照抄）。
 
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import ModalShell from './ModalShell.vue'
 import Loading from './Loading.vue'
-import { useFnMusicStore, fnCoverUrl, fnTrackPlayPath } from '../stores/fnmusic.js'
+import { useFnMusicStore, fnTrackPlayPath } from '../stores/fnmusic.js'
+import { base } from '../api/client.js'
 import { fmtBytes, fmtAudioTime } from '../utils/format.js'
 import { usePlayerStore } from '../stores/player.js'
 import { appConfirm, appAlert } from '../composables/useDialog.js'
@@ -100,6 +101,26 @@ function onRowPlay(t) {
   if (p) playerStore.openSong(p)
 }
 
+const coverErrors = ref({})
+function coverKey(t) { return fnTrackPlayPath(t) }
+function rowHasCover(t) {
+  const p = coverKey(t)
+  return !!(p && t.localHasCover && !coverErrors.value[p])
+}
+function rowCoverUrl(t) {
+  const p = coverKey(t)
+  if (!p) return ''
+  return base + '/api/cover?path=' + encodeURIComponent(p) + '&t=' + encodeURIComponent(String(t.localUpdated || 0))
+}
+function onRowCoverError(t) {
+  const p = coverKey(t)
+  if (p) coverErrors.value = { ...coverErrors.value, [p]: true }
+}
+const plHeaderCoverTrack = computed(() => {
+  if (fnStore.fnSelKind !== 'pl') return null
+  return (fnStore.fnPlDetailTracks || []).find((t) => rowHasCover(t)) || null
+})
+
 const headText = () => {
   const st = fnStore.fnStatus
   return st.configured ? ('飞牛音乐 · ' + (st.server_name || st.url || '') + ' · ' + (st.username || '')) : '飞牛音乐 · 尚未配置账号'
@@ -109,7 +130,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
 </script>
 
 <template>
-  <ModalShell :open="fnStore.managerOpen" title="飞牛音乐" overlay-class="modal" box-class="modal-fixed modal-full" @close="fnStore.managerOpen = false">
+  <ModalShell :open="fnStore.managerOpen" title="飞牛音乐" overlay-class="modal" box-class="modal-fixed modal-fn" @close="fnStore.managerOpen = false">
     <template #body>
       <div v-if="fnStore.managerLoading" class="fn-manager-body"><div class="fn-loading"><span class="ma-spinner"></span> 加载飞牛音乐...</div></div>
       <div v-else-if="fnStore.managerError" class="fn-manager-body">
@@ -169,7 +190,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
               <div class="fn-split-right-head" id="fnSplitRightHead">
                 <div class="fn-detail-cover">
                   <i v-if="fnStore.fnSelKind === 'fav'" class="iconfont ri-heart-fill"></i>
-                  <img v-else-if="fnStore.fnPlDetailInfo.coverId" :src="fnCoverUrl(fnStore.fnPlDetailInfo.coverId, 160)" alt="">
+                  <img v-else-if="plHeaderCoverTrack" :src="rowCoverUrl(plHeaderCoverTrack)" alt="" @error="onRowCoverError(plHeaderCoverTrack)">
                   <i v-else class="iconfont ri-music-2-fill"></i>
                 </div>
                 <div class="fn-detail-main">
@@ -199,7 +220,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
                 <div v-for="(t, i) in fnStore.rightPageRows" :key="t.guid || i" class="fn-song-row">
                   <span class="fn-song-idx">{{ (i + 1) < 10 ? ('0' + (i + 1)) : String(i + 1) }}</span>
                   <div class="fn-song-cover">
-                    <img v-if="t.coverId" :src="fnCoverUrl(t.coverId, 160)" alt="">
+                    <img v-if="rowHasCover(t)" :src="rowCoverUrl(t)" alt="" @error="onRowCoverError(t)">
                     <i v-else class="iconfont ri-music-2-fill"></i>
                   </div>
                   <div class="fn-song-main">

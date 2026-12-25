@@ -96,6 +96,22 @@ func fnmusicConfigHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	})
 }
 
+// fnEnrichLocalTrack 用本地曲库中同路径歌曲的封面元数据补充飞牛曲目信息。
+func fnEnrichLocalTrack(a *App, t FnTrackInfo) FnTrackInfo {
+	if a == nil {
+		return t
+	}
+	p := strings.TrimSpace(t.LocalPath)
+	if p == "" {
+		return t
+	}
+	if s := a.songByPath(p); s.Path != "" {
+		t.LocalHasCover = s.HasCover
+		t.LocalUpdated = s.Updated
+	}
+	return t
+}
+
 func fnmusicFavoritesHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	if a == nil || a.FnMusic == nil || !a.FnMusic.IsConfigured() {
 		sendJson(w, 200, map[string]any{
@@ -120,6 +136,7 @@ func fnmusicFavoritesHandler(a *App, w http.ResponseWriter, req *http.Request) {
 			byPath[lp] = it.GUID
 			it.LocalPath = lp
 		}
+		it = fnEnrichLocalTrack(a, it)
 		normalizedItems = append(normalizedItems, it)
 	}
 	st := a.FnMusic.Status()
@@ -292,6 +309,9 @@ func fnmusicPlaylistTracksHandler(a *App, w http.ResponseWriter, req *http.Reque
 	}
 	if tracks == nil {
 		tracks = []FnTrackInfo{}
+	}
+	for i := range tracks {
+		tracks[i] = fnEnrichLocalTrack(a, tracks[i])
 	}
 	sendJson(w, 200, map[string]any{
 		"ok":       true,

@@ -714,6 +714,7 @@ body.fn-ready .fn-fav-btn,body.fn-ready .fn-addpl-btn{display:inline-flex}
 .modal-box.modal-fixed .modal-body{padding:0;overflow:hidden;display:flex;flex:1;min-height:0}
 .modal-body:has(> .ma-loading:only-child){display:flex;align-items:center;justify-content:center}
 .modal-box.modal-full{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;box-shadow:none}
+.modal-box.modal-fn{width:min(1080px,94vw);height:min(720px,88vh);max-height:none}
 .modal-box.modal-trash{height:min(640px,86vh);max-height:none}
 .fn-split-body{display:flex;flex:1;min-height:0;padding:0;overflow:hidden}
 .fn-split-left{flex:0 0 auto;width:min(320px,38vw);display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);background:var(--panel2);overflow:hidden}
