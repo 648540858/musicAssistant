@@ -56,6 +56,16 @@ export function shiftLyricsTimestamps(text, offsetSec) {
   return out.join('\n')
 }
 
+// fileTitleFromPath(path)：空歌名时用文件名（去掉目录与最后一个扩展名）作为歌名。
+export function fileTitleFromPath(path) {
+  const raw = String(path || '')
+  if (!raw) return ''
+  const base = raw.split(/[\\/]/).pop() || ''
+  const idx = base.lastIndexOf('.')
+  const stem = idx > 0 ? base.slice(0, idx) : base
+  return stem.trim()
+}
+
 // fmtAudioTime(sec)：秒 → "mm:ss"（负数/非有限钳 0）。
 export function fmtAudioTime(sec) {
   if (!isFinite(sec) || sec < 0) sec = 0

@@ -1,7 +1,7 @@
 <script setup>
 // 重复检测弹窗（照抄 openTools/renderDupSummary/renderDupDetail/dupTrackCardHtml/dupAlbumCardHtml
 // web.go:6865-7400 的 DOM/类名/文案）。概览（stats grid）⇄ 明细（track/album 分组卡片）切换、
-// 滚动到底自动加载下一页、勾选批量移入回收站、逐首删除/试听。
+// 滚动到底自动加载下一页、勾选批量移入回收站、逐首删除/播放。
 import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import ModalShell from './ModalShell.vue'
 import { useDuplicatesStore } from '../stores/duplicates.js'
@@ -70,6 +70,25 @@ function trackCard(g) {
       checked: !!recDelete[s.path || ''],
       keep: !!(s.path && s.path === keepPath),
       fields: trackSongVals(s).map((v, i) => ({ label: FIELD_LABELS[i], text: fieldText(v), diff: diff[i] })),
+    })),
+  }
+}
+
+// 疑似同曲不同版本组（指纹判定为不同录音，不产生删除推荐，不参与批量移入回收站）
+function versionCard(g) {
+  const songs = g.songs || []
+  return {
+    key: g.key || '',
+    count: songs.length,
+    reason: g.reason || '',
+    rows: songs.map((s) => ({
+      path: s.path || '',
+      title: s.title || '',
+      artist: s.artist || '',
+      label: s.version_label || '',
+      cluster: s.cluster || 0,
+      score: s.fingerprint_score != null && s.fingerprint_score !== '' ? Number(s.fingerprint_score).toFixed(3) : '',
+      fields: trackSongVals(s).map((v, i) => ({ label: FIELD_LABELS[i], text: fieldText(v) })),
     })),
   }
 }
@@ -146,6 +165,7 @@ const deleteBtnCount = computed(() => {
 })
 
 const trackCards = computed(() => renderedGroups.value.filter((g) => g.kind === 'track').map(trackCard))
+const versionCards = computed(() => renderedGroups.value.filter((g) => g.kind === 'version').map(versionCard))
 const albumCards = computed(() => renderedGroups.value.filter((g) => g.kind === 'album').map(albumCard))
 
 const summaryStats = computed(() => {
@@ -155,6 +175,8 @@ const summaryStats = computed(() => {
     [s.track_songs || 0, '涉及歌曲'],
     [s.track_delete || 0, '歌曲建议删除'],
     [fmtBytes(s.track_delete_size || 0), '歌曲可释放'],
+    [s.version_groups || 0, '疑似版本组'],
+    [s.version_songs || 0, '版本涉及歌曲'],
     [s.album_groups || 0, '重复专辑组'],
     [s.album_songs || 0, '专辑涉及歌曲'],
     [s.album_delete || 0, '专辑建议删除'],
@@ -164,7 +186,7 @@ const summaryStats = computed(() => {
 
 const summaryHasGroups = computed(() => {
   const s = (store.summary && store.summary.summary) || {}
-  return !!(s.track_groups || s.album_groups)
+  return !!(s.track_groups || s.album_groups || s.version_groups)
 })
 
 // ---- 滚动到底自动加载下一页（照抄 dupBindAutoScroll js:7190）----
@@ -248,7 +270,7 @@ function onPlay(path) {
                   <div class="dup-stat-cap">{{ st[1] }}</div>
                 </div>
               </div>
-              <div class="muted" style="margin-top:2px">点击「查看详情」对比每首文件的元数据 / 格式 / 码率 / 大小 / 时长，可逐首试听或删除（明细分页展示）；「移入回收站」会一次性处理全部建议删除项；删除后移入回收站，可在操作历史中撤销。</div>
+              <div class="muted" style="margin-top:2px">点击「查看详情」对比每首文件的元数据 / 格式 / 码率 / 大小 / 时长，可逐首播放或删除（明细分页展示）；「移入回收站」会一次性处理全部建议删除项；删除后移入回收站，可在操作历史中撤销。</div>
             </template>
           </template>
         </template>
@@ -261,7 +283,7 @@ function onPlay(path) {
             <span class="muted" id="dupPageInfo">已加载 {{ store.detailLoadedPages }} / {{ store.totalPages }} 页 · 共 {{ (store.detail && store.detail.total) || 0 }} 组（滚动到底部自动加载下一页）</span>
           </div>
           <div class="dup-toolbar">
-            <span class="muted">重复歌曲组: {{ (store.detail && store.detail.track_total) || 0 }}，重复专辑组: {{ (store.detail && store.detail.album_total) || 0 }}（按「{{ store.priorityLabel(store.detail && store.detail.priority) }}」策略预选；勾选后移入回收站，可在操作历史中撤销）</span>
+            <span class="muted">重复歌曲组: {{ (store.detail && store.detail.track_total) || 0 }}，疑似版本组: {{ (store.detail && store.detail.version_total) || 0 }}，重复专辑组: {{ (store.detail && store.detail.album_total) || 0 }}（按「{{ store.priorityLabel(store.detail && store.detail.priority) }}」策略预选；勾选后移入回收站，可在操作历史中撤销；疑似版本组不会自动推荐删除）</span>
           </div>
           <div v-if="!(store.detail && store.detail.total)" class="fn-empty" style="margin-top:10px">没有检测到重复歌曲</div>
 
@@ -273,6 +295,9 @@ function onPlay(path) {
               {{ store.selectedDeleteBusy ? ' 正在移入...' : ' 移入回收站 (' + deleteBtnCount + ')' }}
             </button>
             <span class="muted">对比元数据 / 格式 / 码率 / 采样率 / 位深 / 大小 / 时长，高亮项为不同项；「建议保留」为按当前策略推荐的保留文件，其余已预选，可手动调整；也可点每行的「删除」逐首移除</span>
+          </div>
+          <div v-if="versionCards.length" class="modal-actions" style="margin:10px 0 6px">
+            <span class="muted">疑似同曲不同版本：音频指纹判定为不同录音（如现场版 / 录音室版），不自动推荐删除，也不参与批量移入回收站；可播放确认后手动删除</span>
           </div>
           <div v-if="albumLegendShown" class="modal-actions" style="margin:10px 0 6px">
             <span class="muted">重复专辑组：推荐保留歌曲最多的目录，其余目录文件已预选，可手动调整后移入回收站</span>
@@ -299,7 +324,38 @@ function onPlay(path) {
                   </span>
                 </div>
               </div>
-              <button class="dup-play-btn" title="试听" :disabled="playerStore.openingPath === r.path" :aria-busy="playerStore.openingPath === r.path" @click.stop="onPlay(r.path)"><span v-if="playerStore.openingPath === r.path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 试听</button>
+              <button class="dup-play-btn" title="播放" :disabled="playerStore.openingPath === r.path" :aria-busy="playerStore.openingPath === r.path" @click.stop="onPlay(r.path)"><span v-if="playerStore.openingPath === r.path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 播放</button>
+              <button class="dup-del-btn" title="移入回收站" :disabled="store.deleteBusyPath === r.path" @click.stop="store.deleteOne(r.path)">
+                <span v-if="store.deleteBusyPath === r.path" class="ma-spinner"></span>
+                <template v-else><i class="iconfont ri-delete-bin-line"></i></template>
+                {{ store.deleteBusyPath === r.path ? ' 正在移入...' : ' 删除' }}
+              </button>
+            </div>
+          </div>
+
+          <div v-for="(c, i) in versionCards" :key="'v' + i" class="item dup-group dup-version-group" :data-count="c.count">
+            <div class="dup-group-head">
+              <b class="dup-group-title">疑似同曲不同版本: {{ (c.rows[0] && c.rows[0].title) || '' }} - {{ (c.rows[0] && c.rows[0].artist) || '' }} ({{ c.count }})</b>
+              <div class="dup-diff-badges">
+                <span class="dup-diff-badge">指纹校验</span>
+                <span v-if="c.reason" class="dup-diff-badge">{{ c.reason }}</span>
+              </div>
+            </div>
+            <div v-for="(r, k) in c.rows" :key="r.path" class="dup-row" :data-path="r.path">
+              <div class="dup-main">
+                <div class="dup-path">
+                  <span v-if="r.label" class="dup-keep-badge">{{ r.label }}</span>
+                  <span v-if="r.score" class="muted" style="margin-left:6px">相似度 {{ r.score }}</span>
+                  <span style="margin-left:6px">{{ r.path }}</span>
+                </div>
+                <div class="dup-fields">
+                  <span v-for="(f, fi) in r.fields" :key="fi" class="dup-field">
+                    <span class="k">{{ f.label }}</span>
+                    <span class="v">{{ f.text }}</span>
+                  </span>
+                </div>
+              </div>
+              <button class="dup-play-btn" title="播放" :disabled="playerStore.openingPath === r.path" :aria-busy="playerStore.openingPath === r.path" @click.stop="onPlay(r.path)"><span v-if="playerStore.openingPath === r.path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 播放</button>
               <button class="dup-del-btn" title="移入回收站" :disabled="store.deleteBusyPath === r.path" @click.stop="store.deleteOne(r.path)">
                 <span v-if="store.deleteBusyPath === r.path" class="ma-spinner"></span>
                 <template v-else><i class="iconfont ri-delete-bin-line"></i></template>

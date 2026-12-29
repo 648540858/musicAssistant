@@ -34,7 +34,15 @@ export function api(path, opts) {
 // json(r)：Response → JSON，失败时抛出带 error 字段的错误。
 export async function json(r) {
   return r.json().then(function (j) {
-    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status))
+    if (!r.ok) {
+      const e = new Error((j && j.error) || ('HTTP ' + r.status))
+      if (j) {
+        e.status = r.status
+        e.data = j
+        e.repairRequired = !!j.repair_required
+      }
+      throw e
+    }
     return j
   })
 }

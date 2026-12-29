@@ -88,7 +88,16 @@ func requestBytes(method string, url string, body []byte, headers map[string]str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
+		// 附带响应体片段，便于定位 invalid key / invalid fingerprint 等服务端错误原因。
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		msg := strings.TrimSpace(string(snippet))
+		if len([]rune(msg)) > 200 {
+			msg = string([]rune(msg)[:200]) + "…"
+		}
+		if msg == "" {
+			return nil, fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
+		}
+		return nil, fmt.Errorf("HTTP %d for %s: %s", resp.StatusCode, url, msg)
 	}
 	return io.ReadAll(resp.Body)
 }

@@ -1,0 +1,73 @@
+# ARM64 CGO 交叉构建镜像：debian bullseye（glibc 2.31）+ aarch64 交叉工具链 + 静态依赖。
+#
+# 在镜像内预先交叉编译：
+#   - libopus 1.5.2 → /opt/ffdep-arm64/lib64
+#   - FFmpeg n9.0（最小化、静态）→ /opt/ffdep-arm64/lib、/opt/ffdep-arm64/include
+#   - Chromaprint 1.5.1（静态）→ /opt/chromaprint-arm64
+#
+# 构建镜像：docker build -t musicassistant-arm64-builder -f scripts/Dockerfile.arm64-builder scripts
+# 使用：    X86 见 build-prebuilt.sh；arm 分支自动使用本镜像。
+FROM debian:bullseye-slim
+
+# bullseye 已移入 archive.debian.org；Release 文件过期需关闭有效期校验。
+RUN sed -i 's|http://deb.debian.org/debian|http://archive.debian.org/debian|g; s|http://security.debian.org/debian-security|http://archive.debian.org/debian-security|g' /etc/apt/sources.list \
+ && apt-get -o Acquire::Check-Valid-Until=false update \
+ && apt-get install -y --no-install-recommends \
+    gcc g++ gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross \
+    make cmake pkg-config ca-certificates xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+ARG GO_VERSION=1.27.5
+ADD https://dl.google.com/go/go${GO_VERSION}.linux-amd64.tar.gz /tmp/go.tar.gz
+RUN tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
+ENV PATH=/usr/local/go/bin:$PATH
+
+# ---- libopus 1.5.2 (aarch64 static) ----
+ADD https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz /tmp/opus.tar.gz
+RUN mkdir -p /tmp/opus-src && tar -xzf /tmp/opus.tar.gz -C /tmp/opus-src --strip-components=1 && \
+    cd /tmp/opus-src && \
+    ./configure --host=aarch64-linux-gnu --prefix=/opt/ffdep-arm64 \
+        --disable-shared --enable-static --disable-doc --disable-extra-programs && \
+    make -j"$(nproc)" && make install && \
+    sed -i 's/^Libs: -L${libdir} -lopus$/Libs: -L${libdir} -lopus -lm/' /opt/ffdep-arm64/lib/pkgconfig/opus.pc && \
+    rm -rf /tmp/opus-src /tmp/opus.tar.gz
+
+# ---- FFmpeg n9.0 (aarch64 minimal static，配置与 x86 FFDEP 对齐) ----
+ADD https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n9.0.tar.gz /tmp/ffmpeg.tar.gz
+RUN mkdir -p /tmp/ffmpeg-src && tar -xzf /tmp/ffmpeg.tar.gz -C /tmp/ffmpeg-src --strip-components=1 && \
+    cd /tmp/ffmpeg-src && \
+    PKG_CONFIG_PATH=/opt/ffdep-arm64/lib/pkgconfig \
+    PKG_CONFIG_LIBDIR=/opt/ffdep-arm64/lib/pkgconfig \
+    ./configure \
+      --prefix=/opt/ffdep-arm64 \
+      --enable-cross-compile --arch=aarch64 --target-os=linux \
+      --cross-prefix=aarch64-linux-gnu- --cc=aarch64-linux-gnu-gcc --cxx=aarch64-linux-gnu-g++ \
+      --pkg-config=pkg-config \
+      --disable-shared --enable-static --disable-doc --disable-programs --disable-debug \
+      --disable-everything --disable-autodetect \
+      --enable-protocol=file \
+      --enable-demuxer='flac,mp3,dsf,ape,asf,aiff,mov,ogg,wav,iff' \
+      --enable-muxer='ogg,flac' \
+      --enable-decoder='flac,mp3,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,dst,ape,wmav1,wmav2,pcm_s16be,pcm_s16le,aac,alac,vorbis,opus,mp3adu' \
+      --enable-parser='flac,mpegaudio,aac,vorbis,opus' \
+      --enable-encoder='libopus,flac' \
+      --enable-filter='aformat,aresample,asetnsamples,atrim' \
+      --enable-libopus && \
+    make -j"$(nproc)" && make install && \
+    rm -rf /tmp/ffmpeg-src /tmp/ffmpeg.tar.gz
+
+# ---- Chromaprint 1.5.1 (aarch64 static，使用自带 kissfft) ----
+ADD https://github.com/acoustid/chromaprint/releases/download/v1.5.1/chromaprint-1.5.1.tar.gz /tmp/chromaprint.tar.gz
+RUN mkdir -p /tmp/chromaprint-build && \
+    tar -xzf /tmp/chromaprint.tar.gz -C /tmp/chromaprint-build --strip-components=1 && \
+    cd /tmp/chromaprint-build && mkdir build && cd build && \
+    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+          -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ \
+          -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_TESTS=OFF \
+          -DCMAKE_INSTALL_PREFIX=/opt/chromaprint-arm64 .. && \
+    make -j"$(nproc)" && make install && \
+    rm -rf /tmp/chromaprint-build /tmp/chromaprint.tar.gz
+
+# 构建时挂载约定：
+#   仓库根目录 → /src，宿主机 go mod 缓存 → /go/pkg/mod

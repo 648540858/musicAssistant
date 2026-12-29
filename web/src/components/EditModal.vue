@@ -73,8 +73,8 @@ function pickerSongLabel() {
           <div class="modal-actions fn-edit-actions">
             <button id="scrapeSuggestBtn" @click="editStore.scrapeIntoEdit()"><i class="iconfont ri-magic-line"></i> 刮削补充</button>
             <button id="playPreviewBtn" :disabled="playerStore.openingPath === editStore.path" :aria-busy="playerStore.openingPath === editStore.path" @click="editStore.playPreview()"><span v-if="playerStore.openingPath === editStore.path" class="ma-spinner"></span><i v-else class="iconfont ri-play-fill"></i> 播放</button>
-            <button id="fnEditFavBtn" class="fn-fav-btn" :class="{ active: editStore.favActive }" :disabled="!!fnStore.fnFavBusy[editStore.path]" :aria-busy="!!fnStore.fnFavBusy[editStore.path]" :title="editStore.favActive ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click="editStore.fnToggleFavorite()"><span v-if="fnStore.fnFavBusy[editStore.path]" class="ma-spinner"></span><template v-else><span class="fn-heart">{{ editStore.favActive ? '♥' : '♡' }}</span> {{ editStore.favActive ? '已收藏到飞牛' : '收藏到飞牛' }}</template></button>
-            <button id="fnEditPlaylistBtn" class="fn-addpl-btn" @click="editStore.openPlaylistPicker()">+ 加入飞牛歌单</button>
+            <button id="fnEditFavBtn" class="fn-fav-btn" :class="{ active: editStore.favActive }" :disabled="!!fnStore.fnFavBusy[editStore.path]" :aria-busy="!!fnStore.fnFavBusy[editStore.path]" :title="editStore.favActive ? '取消飞牛收藏' : '收藏到飞牛音乐'" @click="editStore.fnToggleFavorite()"><span v-if="fnStore.fnFavBusy[editStore.path]" class="ma-spinner"></span><template v-else><i class="iconfont" :class="editStore.favActive ? 'ri-heart-fill' : 'ri-heart-line'"></i> {{ editStore.favActive ? '已收藏到飞牛' : '收藏到飞牛' }}</template></button>
+            <button id="fnEditPlaylistBtn" class="fn-addpl-btn" @click="editStore.openPlaylistPicker()"><i class="iconfont ri-play-list-add-line"></i> 加入飞牛歌单</button>
             <span id="scrapeHint" class="scrape-hint">{{ editStore.scrapeHint }}</span>
           </div>
           <div class="edit-field" v-for="[key, label] in EDIT_FIELD_ROWS" :key="key">
@@ -92,13 +92,22 @@ function pickerSongLabel() {
             <input type="text" id="ed_coverUrl" v-model="editStore.fields.coverUrl" placeholder="留空不改封面">
             <button type="button" class="edit-reset-btn" data-reset-field="coverUrl" title="重置为当前元数据" aria-label="重置封面URL为当前元数据" @click="editStore.resetField('coverUrl')"><i class="iconfont ri-rotate-ccw-line"></i></button>
           </div>
+          <div v-if="editStore.canRepair" class="repair-file-hint">
+            <i class="iconfont ri-information-line"></i>
+            该文件容器无法写入标签，但音频可解码。可点击“修复文件”重新封装为 FLAC 并写入当前信息；原文件会备份到回收站。
+          </div>
           <div class="modal-actions edit-bottom">
             <button class="danger" id="deleteSongBtn" title="删除音频文件" :disabled="editStore.deleteBusy" :aria-busy="editStore.deleteBusy" @click="editStore.deleteSong()"><span v-if="editStore.deleteBusy" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i> {{ editStore.deleteBusy ? '删除中...' : '删除文件' }}</button>
             <span id="saveEditHint" class="scrape-hint">{{ editStore.saveHint }}</span>
             <span style="margin-left:auto"></span>
+            <button v-if="editStore.canRepair" id="repairFileBtn" :disabled="editStore.repairBusy || editStore.saveBusy" :aria-busy="editStore.repairBusy" @click="editStore.repairFile()">
+              <template v-if="editStore.repairBusy"><span class="ma-spinner"></span> 修复中...</template>
+              <template v-else><i class="iconfont ri-magic-line"></i> 修复文件</template>
+            </button>
             <button id="closeEditBtn" @click="editStore.closeEdit()">取消</button>
-            <button id="saveEditBtn" class="primary" :disabled="editStore.saveBusy" @click="editStore.saveEdit()">
-              <template v-if="editStore.saveBusy"><span class="ma-spinner"></span> 保存中...</template>
+            <button id="saveEditBtn" class="primary" :disabled="editStore.saveBusy || editStore.repairBusy" @click="editStore.saveEdit()">
+              <template v-if="editStore.repairBusy"><span class="ma-spinner"></span> 修复中...</template>
+              <template v-else-if="editStore.saveBusy"><span class="ma-spinner"></span> 保存中...</template>
               <template v-else><i class="iconfont ri-save-line"></i> 保存</template>
             </button>
           </div>

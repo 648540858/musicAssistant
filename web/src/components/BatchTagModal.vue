@@ -85,6 +85,13 @@ const resultCls = computed(() => (store.resultOk ? 'ok' : 'warn'))
         <div id="btProgress" class="muted" style="font-size:12px;margin-top:6px">{{ store.progressText }}</div>
       </div>
 
+      <div v-if="store.repairVisible" id="btRepairWrap" class="bt-repair-wrap" style="margin-top:10px">
+        <div id="btRepairInfo" :class="store.repairResultVisible && !store.repairRunning ? (store.repairResultOk ? 'ok' : 'warn') : 'warn'" style="font-size:12px;line-height:1.6">{{ store.repairInfoText }}</div>
+        <div class="modal-actions" style="margin-top:8px" v-if="store.needRepair > 0 || store.repairRunning">
+          <button class="primary" id="btRepairBtn" :disabled="store.repairDisabled" :aria-busy="store.repairRunning" @click="store.repairAll()"><span v-if="store.repairRunning" class="ma-spinner"></span> {{ store.repairBtnText }}</button>
+        </div>
+      </div>
+
       <div id="btResult" class="items" style="margin-top:10px;min-height:0" :class="{ hidden: !store.resultVisible }">
         <div v-if="store.resultVisible" :class="resultCls">{{ store.resultText }}</div>
       </div>

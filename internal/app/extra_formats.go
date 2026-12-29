@@ -12,7 +12,6 @@ import (
 	"image/png"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -85,31 +84,6 @@ func shrinkCoverForWMA(img []byte, mime string) []byte {
 				}
 			}
 			maxSide = maxSide * 4 / 5
-		}
-	}
-	if ff := resolveFFmpeg(""); ff != "" {
-		in, e1 := os.CreateTemp("", "ma-wma-cover-*")
-		if e1 == nil {
-			inName := in.Name()
-			_, _ = in.Write(img)
-			_ = in.Close()
-			defer os.Remove(inName)
-			for _, side := range []int{800, 600, 420, 300, 200} {
-				out, e2 := os.CreateTemp("", "ma-wma-cover-out-*.jpg")
-				if e2 != nil {
-					continue
-				}
-				outName := out.Name()
-				_ = out.Close()
-				args := []string{"-v", "error", "-i", inName, "-vf", fmt.Sprintf("scale='min(%d,iw)':'min(%d,ih)':force_original_aspect_ratio=decrease", side, side), "-frames:v", "1", "-q:v", "5", "-y", outName}
-				if exec.Command(ff, args...).Run() == nil {
-					if b, rerr := os.ReadFile(outName); rerr == nil && len(b) > 0 && len(b) <= wmaMaxDescriptorValue-24 {
-						_ = os.Remove(outName)
-						return b
-					}
-				}
-				_ = os.Remove(outName)
-			}
 		}
 	}
 	// Last resort: truncate is worse than failing; return original and let writer report.

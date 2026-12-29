@@ -20,15 +20,21 @@ function resetModalDrag(box) {
   box._dragDx = 0
   box._dragDy = 0
   box.style.transform = ''
+  box.style.left = ''
+  box.style.top = ''
   box.classList.remove('modal-dragging')
 }
 
 function clampModalDrag(box, dx, dy) {
   if (!box) return { dx: 0, dy: 0 }
-  const prev = box.style.transform
-  box.style.transform = 'none'
+  // 用相对定位 left/top 拖动，避免 transform 合成层导致文字发糊。
+  const prevLeft = box.style.left
+  const prevTop = box.style.top
+  box.style.left = ''
+  box.style.top = ''
   const rect = box.getBoundingClientRect()
-  box.style.transform = prev
+  box.style.left = prevLeft
+  box.style.top = prevTop
   if (!rect || rect.width <= 0 || rect.height <= 0) return { dx, dy }
   const vw = window.innerWidth || document.documentElement.clientWidth || 0
   const vh = window.innerHeight || document.documentElement.clientHeight || 0
@@ -52,10 +58,14 @@ function clampModalDrag(box, dx, dy) {
 
 function applyModalDrag(box, dx, dy) {
   const c = clampModalDrag(box, dx, dy)
-  box._dragDx = c.dx
-  box._dragDy = c.dy
-  box.style.transform = (c.dx === 0 && c.dy === 0) ? '' : 'translate(' + c.dx + 'px,' + c.dy + 'px)'
-  return c
+  // 取整到整像素，避免亚像素定位造成文字发虚。
+  const rx = Math.round(c.dx)
+  const ry = Math.round(c.dy)
+  box._dragDx = rx
+  box._dragDy = ry
+  box.style.left = rx === 0 ? '' : rx + 'px'
+  box.style.top = ry === 0 ? '' : ry + 'px'
+  return { dx: rx, dy: ry }
 }
 
 function clampAllModalDrags() {

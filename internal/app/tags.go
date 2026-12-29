@@ -109,6 +109,91 @@ func supportedFormat(p string) bool {
 	return f == "mp3" || f == "flac" || f == "m4a" || f == "ogg" || f == "wav" || f == "dsf" || f == "dff" || f == "ape" || f == "wma" || f == "aiff"
 }
 
+// leadingID3TagLen 返回 ID3v2 标签的总长度（含 10 字节头与可选 footer），
+// 不是 ID3 开头或长度非法时返回 0。只需传入文件开头的 10 个字节即可。
+func leadingID3TagLen(b []byte) int {
+	if len(b) < 10 || string(b[:3]) != "ID3" || b[3] == 0xFF {
+		return 0
+	}
+	n := int(syncsafe(b[6:10])) + 10
+	if b[3] == 4 && b[5]&0x10 != 0 {
+		n += 10
+	}
+	if n < 10 || n > 128*1024*1024 {
+		return 0
+	}
+	return n
+}
+
+// detectAudioMagic 根据文件头魔数识别音频容器格式；无法识别时返回空串。
+func detectAudioMagic(b []byte) string {
+	if len(b) >= 4 {
+		switch string(b[:4]) {
+		case "fLaC":
+			return "flac"
+		case "OggS":
+			return "ogg"
+		case "DSD ":
+			return "dsf"
+		case "MAC ":
+			return "ape"
+		case "FRM8":
+			return "dff"
+		case "RIFF":
+			if len(b) >= 12 && string(b[8:12]) == "WAVE" {
+				return "wav"
+			}
+		case "FORM":
+			if len(b) >= 12 && (string(b[8:12]) == "AIFF" || string(b[8:12]) == "AIFC") {
+				return "aiff"
+			}
+		}
+	}
+	if len(b) >= 12 && string(b[4:8]) == "ftyp" {
+		return "m4a"
+	}
+	if len(b) >= 8 && b[0] == 0x30 && b[1] == 0x26 && b[2] == 0xB2 && b[3] == 0x75 &&
+		b[4] == 0x8E && b[5] == 0x66 && b[6] == 0xCF && b[7] == 0x11 {
+		return "wma"
+	}
+	if len(b) >= 2 && b[0] == 0xFF && b[1]&0xE0 == 0xE0 {
+		return "mp3"
+	}
+	return ""
+}
+
+// contentFormat 优先根据文件头判断真实容器格式，处理扩展名与实际内容不符
+// 的文件（例如实际为 MP3 却命名为 .flac），避免读写元数据失败；无法识别
+// 时回退到扩展名判断。
+func contentFormat(p string) string {
+	ext := formatName(p)
+	f, err := os.Open(p)
+	if err != nil {
+		return ext
+	}
+	defer f.Close()
+	var head [16]byte
+	n, _ := io.ReadFull(f, head[:])
+	if m := detectAudioMagic(head[:n]); m != "" {
+		return m
+	}
+	if tagLen := leadingID3TagLen(head[:n]); tagLen > 0 {
+		var after [16]byte
+		an, _ := f.ReadAt(after[:], int64(tagLen))
+		if m := detectAudioMagic(after[:an]); m != "" {
+			return m
+		}
+		// 只有 ID3 标签时：原本就允许前置 ID3 的扩展名保持原判断，
+		// 其余按 MP3 处理。
+		switch ext {
+		case "dsf", "dff", "ape":
+			return ext
+		}
+		return "mp3"
+	}
+	return ext
+}
+
 type ID3Info struct {
 	HeaderSize                                    int
 	V1                                            bool
@@ -496,13 +581,17 @@ func readMP3(p string) (Tag, float64, error) {
 	}
 	dur := 0.0
 	if size > int64(info.HeaderSize) {
+		audioBytes := size - int64(info.HeaderSize)
+		if info.V1 && audioBytes > 128 {
+			audioBytes -= 128
+		}
 		n := int64(256 * 1024)
 		if n > size-int64(info.HeaderSize) {
 			n = size - int64(info.HeaderSize)
 		}
 		buf := make([]byte, n)
 		if _, err := f.ReadAt(buf, int64(info.HeaderSize)); err == nil || err == io.EOF {
-			dur = parseMP3Duration(buf)
+			dur = parseMP3Duration(buf, audioBytes)
 		}
 	}
 	tag.SupportedWrite = true
@@ -675,8 +764,39 @@ func buildID3(frames []ID3Frame) []byte {
 	return append(append([]byte{'I', 'D', '3', 3, 0, 0}, syncsafeBytes(uint32(len(body)))...), body...)
 }
 
-func parseMP3Duration(audio []byte) float64 {
-	if len(audio) < 16 {
+// mp3FrameBitrateKbps 解析 MPEG 音频帧头中的码率（kbps），无法解析时返回 0。
+func mp3FrameBitrateKbps(b1, b2 byte) int {
+	idx := int((b2 >> 4) & 0x0F)
+	if idx == 0 || idx == 15 {
+		return 0
+	}
+	version := (b1 >> 3) & 0x03 // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+	layer := (b1 >> 1) & 0x03   // 3=Layer I, 2=Layer II, 1=Layer III
+	var table []int
+	if version == 3 {
+		switch layer {
+		case 3:
+			table = []int{0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448}
+		case 2:
+			table = []int{0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384}
+		default:
+			table = []int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}
+		}
+	} else {
+		if layer == 3 {
+			table = []int{0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256}
+		} else {
+			table = []int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}
+		}
+	}
+	if idx >= len(table) {
+		return 0
+	}
+	return table[idx]
+}
+
+func parseMP3Duration(audio []byte, totalBytes int64) float64 {
+	if len(audio) < 16 || totalBytes <= 0 {
 		return 0
 	}
 	idx := bytesIndexOfBytes(audio, []byte{0xFF, 0xFB})
@@ -686,27 +806,12 @@ func parseMP3Duration(audio []byte) float64 {
 	if idx < 0 || idx+4 > len(audio) {
 		return 0
 	}
-	b1 := audio[idx+1]
-	b2 := audio[idx+2]
-	bitrateK := 0
-	if b1&0x08 != 0 {
-		idxBit := int((b2 >> 4) & 0x0F)
-		rates := []int{0, 23, 45, 65, 83, 95, 115, 125, 145, 165, 175, 195, 210, 230, 250, 265}
-		if idxBit > 0 && idxBit < len(rates) {
-			bitrateK = rates[idxBit]
-		}
-	} else {
-		idxBit := int((b2 >> 4) & 0x0F)
-		rates := []int{0, 5, 7, 11, 15, 23, 29, 43, 59, 67, 80, 93, 104, 120, 136, 153}
-		if idxBit > 0 && idxBit < len(rates) {
-			bitrateK = rates[idxBit]
-		}
-	}
+	bitrateK := mp3FrameBitrateKbps(audio[idx+1], audio[idx+2])
 	if bitrateK <= 0 {
 		return 0
 	}
 	bytesPerSec := float64(bitrateK * 1000 / 8)
-	return float64(len(audio)) / bytesPerSec
+	return float64(totalBytes) / bytesPerSec
 }
 
 type FLACFrame struct {
@@ -790,11 +895,18 @@ func readFLAC(p string) (Tag, float64, error) {
 	if size < 4 {
 		return Tag{}, 0, nil
 	}
+	var id3hdr [10]byte
+	base := int64(0)
+	if n, _ := f.ReadAt(id3hdr[:], 0); n >= 10 {
+		if l := leadingID3TagLen(id3hdr[:]); l > 0 {
+			base = int64(l)
+		}
+	}
 	var sig [4]byte
-	if _, err := f.ReadAt(sig[:], 0); err != nil || string(sig[:]) != "fLaC" {
+	if _, err := f.ReadAt(sig[:], base); err != nil || string(sig[:]) != "fLaC" {
 		return Tag{}, 0, nil
 	}
-	off := int64(4)
+	off := base + 4
 	frames := []FLACFrame{}
 	for i := 0; i < 10000 && off+4 <= size; i++ {
 		var h [4]byte
@@ -871,7 +983,11 @@ func writeFLAC(p string, tags Tag) error {
 	if err != nil {
 		return err
 	}
-	frames, ok := parseFLACFrames(data)
+	base := 0
+	if l := leadingID3TagLen(data); l > 0 && l+4 <= len(data) {
+		base = l
+	}
+	frames, ok := parseFLACFrames(data[base:])
 	if !ok {
 		if len(data) == 0 {
 			return fmt.Errorf("文件为空，无法写入 FLAC 元数据")
@@ -931,11 +1047,15 @@ func writeFLAC(p string, tags Tag) error {
 			break
 		}
 	}
-	audioStart := 4
+	audioStart := base + 4
 	for _, f := range frames {
 		audioStart += 4 + len(f.Payload)
 	}
-	out := []byte{'f', 'L', 'a', 'C'}
+	out := make([]byte, 0, len(data))
+	if base > 0 {
+		out = append(out, data[:base]...)
+	}
+	out = append(out, 'f', 'L', 'a', 'C')
 	for i := 0; i < len(all); i++ {
 		typ := all[i].Type
 		last := (i+1 == len(all))
@@ -1173,7 +1293,7 @@ func safeReadSongFile(p string) (tag Tag, dur float64, err error) {
 }
 
 func readSongFile(p string) (Tag, float64, error) {
-	f := formatName(p)
+	f := contentFormat(p)
 	if f == "mp3" {
 		return readMP3(p)
 	}
@@ -1193,7 +1313,14 @@ func readSongFile(p string) (Tag, float64, error) {
 		}
 		return readDSFStandard(p)
 	}
-	if f == "dff" || f == "ape" {
+	if f == "dff" {
+		if hasLeadingID3(p) {
+			tag, _, err := readMP3(p)
+			return tag, dffFileDuration(p), err
+		}
+		return Tag{SupportedWrite: false}, dffFileDuration(p), nil
+	}
+	if f == "ape" {
 		if hasLeadingID3(p) {
 			return readMP3(p)
 		}
@@ -1209,7 +1336,7 @@ func readSongFile(p string) (Tag, float64, error) {
 }
 
 func applyTagsFile(p string, tags Tag) error {
-	f := formatName(p)
+	f := contentFormat(p)
 	if f == "mp3" {
 		return writeMP3(p, tags)
 	}

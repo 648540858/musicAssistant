@@ -114,6 +114,17 @@ func migrateDB(db *sql.DB) error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS song_fingerprints (
+			path TEXT PRIMARY KEY,
+			mtime INTEGER NOT NULL DEFAULT 0,
+			size INTEGER NOT NULL DEFAULT 0,
+			fp_version INTEGER NOT NULL DEFAULT 0,
+			algorithm INTEGER NOT NULL DEFAULT 0,
+			frames INTEGER NOT NULL DEFAULT 0,
+			duration REAL NOT NULL DEFAULT 0,
+			data BLOB NOT NULL,
+			updated INTEGER NOT NULL DEFAULT 0
+		)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -227,6 +238,10 @@ func dbDeleteSongs(db *sql.DB, paths []string) error {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM field_sources WHERE path=?`, p); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM song_fingerprints WHERE path=?`, p); err != nil {
 			tx.Rollback()
 			return err
 		}

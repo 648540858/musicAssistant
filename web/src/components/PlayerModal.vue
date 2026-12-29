@@ -2,7 +2,7 @@
 // 播放器弹窗（原 internal/app/web.go renderPlayerView js:5317-5563 + renderPlayerStateView js:5060-5065 移植）。
 // .player-modal > .player-box#playerBody；拖拽手柄 .player-topbar（useModalDrag 全局委托已覆盖）。
 // 三态：loadingText（加载态）/ errorText（错误态）/ data（完整视图）。
-// 歌词行点击跳时间、自动居中滚动（lyricScrollTick 驱动）、手动滚动暂停跟随（15s 规则）。
+// 歌词行点击跳时间、自动居中滚动（lyricScrollTick 驱动）、手动滚动暂停跟随（停止滚动 1s 后恢复）。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { useFnMusicStore } from '../stores/fnmusic.js'
@@ -27,7 +27,7 @@ const fmtBadge = computed(() => {
 })
 const bitrateBadge = computed(() => {
   const d = playerStore.data || {}
-  return d.previewTranscoded === false ? '原声音频' : ((d.previewBitrate || 96) + 'kbps 播放')
+  return (d.previewBitrate || 96) + 'kbps 播放'
 })
 const coverBadge = computed(() => playerStore.hasCover ? '有封面' : '无封面')
 const lyricsBadge = computed(() => {
@@ -54,6 +54,7 @@ watch(() => playerStore.open, (v) => {
     const body = document.getElementById('playerBody')
     resetDragOnShow(body)
     raiseModalOverlay(pm)
+    playerStore.warnIfInsecureContext() // 先检测安全环境：非安全上下文无法获取 WebCodecs 解码器，立即提醒
   }
 })
 
@@ -103,7 +104,7 @@ function onLyricLineClick(ev) {
   playerStore.seekToLyric(t)
 }
 
-onBeforeUnmount(() => { /* 监听器由 store.init 绑定在 <audio> 上，组件卸载无需清理 */ })
+onBeforeUnmount(() => { /* 音频引擎由 store.init 创建并全局持有，组件卸载无需清理 */ })
 </script>
 
 <template>

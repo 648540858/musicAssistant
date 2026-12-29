@@ -8,7 +8,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, json } from '../api/client.js'
 import { usePoll } from '../composables/usePoll.js'
-import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { appConfirm, appAlert, appDialogChecked } from '../composables/useDialog.js'
 import { showToast, setStatus } from '../composables/useToast.js'
 import { useSongsStore } from './songs.js'
 
@@ -116,12 +116,20 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
   }
 
   function updateDetectBar(st) {
+    if (st.stage === 'fingerprinting') {
+      const fpTotal = st.fingerprint_total || 0
+      const fpDone = st.fingerprint_done || 0
+      detectPct.value = fpTotal > 0 ? Math.max(0, Math.min(100, Math.round((fpDone * 100) / fpTotal))) : 0
+      detectInfo.value = '正在采集音频指纹 ' + fpDone + ' / ' + fpTotal +
+        (st.fingerprint_cached ? '（缓存命中 ' + st.fingerprint_cached + ' 首）' : '')
+      return
+    }
     const pct = st.total > 0 ? Math.max(0, Math.min(100, Math.round((st.processed * 100) / st.total))) : 0
     detectPct.value = pct
     detectInfo.value = st.total > 0 ? '已比对 ' + st.processed + ' / ' + st.total + ' 首' : '正在扫描曲库...'
   }
 
-  // dupStartDetect 照抄 js:6879：进度轮询 + 并发 GET /api/duplicates（检测同步执行，概览返回即完成）
+  // 异步检测：启动后台任务 + 轮询进度 + 完成后读取结果缓存
   function detect() {
     if (detecting.value) { showToast('正在检测中，请稍候...'); return }
     const myGen = gen.value
@@ -131,32 +139,45 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
     detectInfo.value = '正在扫描曲库并比对…'
     detectSeen = false
 
-    detectPoll.start(
-      (mySeq) => api('/api/duplicates/progress').then((r) => r.json()).then((st) => ({ done: false, data: st, seq: mySeq })),
-      {
-        onResult: (res) => {
-          if (myGen !== gen.value) return // 世代作废
-          if (res.data) { detectSeen = true; updateDetectBar(res.data) }
-        },
+    // 检测在后台异步执行：先启动任务，再轮询进度，完成后读取结果缓存，
+    // 避免长时间 HTTP 请求被网关 504。
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    ;(async () => {
+      try {
+        await api('/api/duplicates?async=1').then((r) => json(r))
+        let result = null
+        while (myGen === gen.value) {
+          const st = await api('/api/duplicates/progress').then((r) => r.json())
+          if (myGen !== gen.value) return
+          if (st) {
+            if (st.stage || st.running) detectSeen = true
+            updateDetectBar(st)
+          }
+          if (!st || (!st.running && st.stage === 'done')) break
+          await sleep(300)
+        }
+        if (myGen !== gen.value) return
+        result = await api('/api/duplicates/result').then((r) => json(r))
+        detectPoll.stop()
+        detecting.value = false
+        if (myGen !== gen.value) return
+        if (!result || result.ok === false) {
+          detectError.value = String((result && result.error) || '重复检测结果为空，请重新检测')
+          return
+        }
+        summary.value = result
+        detail.value = null
+        viewMode.value = 'summary'
+        detailPage.value = 1
+        trackLegendRendered.value = false
+        albumLegendRendered.value = false
+      } catch (e) {
+        detectPoll.stop()
+        detecting.value = false
+        if (myGen !== gen.value) return
+        detectError.value = String((e && e.message) || e)
       }
-    )
-
-    api('/api/duplicates').then((r) => json(r)).then((j) => {
-      detectPoll.stop()
-      detecting.value = false
-      if (myGen !== gen.value) return
-      summary.value = j
-      detail.value = null
-      viewMode.value = 'summary'
-      detailPage.value = 1
-      trackLegendRendered.value = false
-      albumLegendRendered.value = false
-    }).catch((e) => {
-      detectPoll.stop()
-      detecting.value = false
-      if (myGen !== gen.value) return
-      detectError.value = String((e && e.message) || e) // 照抄 warn 框文案
-    })
+    })()
   }
 
   // dupRefresh 照抄 js:6897
@@ -250,10 +271,10 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
     await songsStore.reload()
   }
 
-  function deleteErrorsAlert(j2) {
+  function deleteErrorsAlert(j2, permanent = false) {
     const deleted = j2.deleted || []
     const errors = j2.errors || []
-    const msg = '已移入回收站 ' + deleted.length + ' 个重复文件' + (errors.length ? '，失败 ' + errors.length + ' 个' : '')
+    const msg = (permanent ? '已彻底删除 ' : '已移入回收站 ') + deleted.length + ' 个重复文件' + (errors.length ? '，失败 ' + errors.length + ' 个' : '')
     if (errors.length) {
       appAlert(msg + '\n' + errors.map((e) => (e.path || '') + ' → ' + (e.error || '')).join('\n'))
     }
@@ -265,16 +286,17 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
     const rec = recommendedDelete.value
     if (!rec) { appAlert('没有可批量移入回收站的重复文件'); return }
     const prio = priorityLabel(summary.value && summary.value.priority)
-    const ok = await appConfirm('确认将全部 ' + rec + ' 个按「' + prio + '」策略建议删除的重复文件移入回收站？\n可在操作历史中撤销恢复。', { title: '移入回收站', okText: '移入回收站', danger: true })
+    const ok = await appConfirm('确认将全部 ' + rec + ' 个按「' + prio + '」策略建议删除的重复文件移入回收站？\n可在操作历史中撤销恢复。', { title: '删除重复文件', okText: '移入回收站', danger: true, extraText: '彻底删除', extraDanger: true })
     if (!ok) return
+    const permanent = appDialogChecked()
     deleteAllBusy.value = true // 照抄 dupSetBtnBusy(btn,true)
     deleteProgressStart()
-    setStatus('正在移入回收站...')
+    setStatus(permanent ? '正在彻底删除...' : '正在移入回收站...')
     try {
-      const j2 = await api('/api/duplicates/deleteAll', { method: 'POST' }).then((r) => json(r))
+      const j2 = await api('/api/duplicates/deleteAll' + (permanent ? '?permanent=1' : ''), { method: 'POST' }).then((r) => json(r))
       deleteProgressStop()
       deleteAllBusy.value = false
-      const { msg, deleted, errors } = deleteErrorsAlert(j2)
+      const { msg, deleted, errors } = deleteErrorsAlert(j2, permanent)
       if (!deleted.length) {
         setStatus(errors.length ? '删除失败: ' + msg : '没有文件被删除')
         if (errors.length) appAlert(msg + '\n' + errors.map((e) => (e.path || '') + ' → ' + (e.error || '')).join('\n'))
@@ -296,16 +318,17 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
     }
   }
 
-  // 通用批量删除（deleteBatch {paths:[]} + 轮询）
+  // 通用批量删除（deleteBatch {paths:[], permanent} + 轮询）
   async function deletePaths(paths, opts = {}) {
     if (!paths.length) return
+    const permanent = !!opts.permanent
     deleteProgressStart()
-    setStatus('正在移入回收站...')
+    setStatus(permanent ? '正在彻底删除...' : '正在移入回收站...')
     try {
       const j = await api('/api/deleteBatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paths }),
+        body: JSON.stringify({ paths, permanent }),
       }).then((r) => json(r))
       deleteProgressStop()
       const deleted = j.deleted || []
@@ -318,7 +341,7 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
         return
       }
       await refreshSongs()
-      const msg = '已移入回收站 ' + deleted.length + ' 个重复文件' + (errors.length ? '，失败 ' + errors.length + ' 个' : '')
+      const msg = (permanent ? '已彻底删除 ' : '已移入回收站 ') + deleted.length + ' 个重复文件' + (errors.length ? '，失败 ' + errors.length + ' 个' : '')
       setStatus(msg)
       if (opts.onDone) opts.onDone(deleted, errors)
       if (errors.length) appAlert(msg + '\n' + errors.map((e) => (e.path || '') + ' → ' + (e.error || '')).join('\n'))
@@ -333,10 +356,12 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
   // dupDeleteOne 照抄 js:7274：逐首删除；成功后 dupReloadDetailPage（detail 模式→重载明细页）
   async function deleteOne(path) {
     if (!path) return
-    const ok = await appConfirm('确认将 ' + path + ' 移入回收站？\n可在操作历史中撤销恢复。', { title: '删除重复文件', okText: '移入回收站', danger: true })
+    const ok = await appConfirm('确认将 ' + path + ' 移入回收站？\n可在操作历史中撤销恢复。', { title: '删除重复文件', okText: '移入回收站', danger: true, extraText: '彻底删除', extraDanger: true })
     if (!ok) return
+    const permanent = appDialogChecked()
     deleteBusyPath.value = path
     await deletePaths([path], {
+      permanent,
       onDone: () => {
         deleteBusyPath.value = ''
         if (viewMode.value === 'detail') loadDetailPage() // 照抄 dupReloadDetailPage
@@ -358,10 +383,11 @@ export const useDuplicatesStore = defineStore('duplicates', () => {
       appAlert('请先勾选要移入回收站的重复曲目（「建议保留」项不会被批量删除）')
       return
     }
-    const ok = await appConfirm('确认将选中的 ' + paths.length + ' 个重复文件移入回收站？\n可在操作历史中撤销恢复。', { title: '移入回收站', okText: '移入回收站' })
+    const ok = await appConfirm('确认将选中的 ' + paths.length + ' 个重复文件移入回收站？\n可在操作历史中撤销恢复。', { title: '删除重复文件', okText: '移入回收站', extraText: '彻底删除', extraDanger: true })
     if (!ok) return
+    const permanent = appDialogChecked()
     selectedDeleteBusy.value = true
-    await deletePaths(paths)
+    await deletePaths(paths, { permanent })
     selectedDeleteBusy.value = false
   }
 

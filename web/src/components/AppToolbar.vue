@@ -9,7 +9,7 @@ import { usePoll } from '../composables/usePoll.js'
 import { useSongsStore } from '../stores/songs.js'
 import { setStatus } from '../composables/useToast.js'
 
-const emit = defineEmits(['batch', 'organize', 'tools', 'fn', 'stats', 'trash', 'settings'])
+const emit = defineEmits(['batch', 'organize', 'tools', 'lowquality', 'fn', 'stats', 'trash', 'settings'])
 const store = useSongsStore()
 
 const scanRunning = ref(false)
@@ -125,9 +125,10 @@ function cancelScan() {
     <button id="batchBtn" type="button" title="按勾选的标签增量补充缺失字段" @click="emit('batch')"><i class="iconfont ri-price-tag-3-line"></i> 刮削元数据</button>
     <button id="organizeBtn" type="button" title="按模板整理目录" @click="emit('organize')"><i class="iconfont ri-folder-settings-line"></i> 整理归档</button>
     <button id="toolsBtn" type="button" title="检测重复歌曲与重复专辑" @click="emit('tools')"><i class="iconfont ri-file-copy-2-line"></i> 重复检测</button>
+    <button id="lowQualityBtn" type="button" title="识别低质音频（DJ版、串烧、低码率、短时长等）" @click="emit('lowquality')"><i class="iconfont ri-volume-down-line"></i> 低质清理</button>
     <button id="fnPlaylistBtn" type="button" title="打开飞牛音乐（歌单与收藏）" @click="emit('fn')"><i class="iconfont ri-music-2-fill"></i> 飞牛音乐</button>
     <button id="statsBtn" type="button" title="查看曲库统计" @click="emit('stats')"><i class="iconfont ri-bar-chart-box-line"></i> 曲库统计</button>
-    <button id="trashBtn" type="button" title="回收站（查看 / 搜索 / 试听已删除的文件）" @click="emit('trash')"><i class="iconfont ri-delete-bin-line"></i> 回收站</button>
+    <button id="trashBtn" type="button" title="回收站（查看 / 搜索 / 播放已删除的文件）" @click="emit('trash')"><i class="iconfont ri-delete-bin-line"></i> 回收站</button>
     <button id="settingsBtn" type="button" title="设置" @click="emit('settings')"><i class="iconfont ri-settings-3-line"></i> 设置</button>
   </div>
   <div id="scanProgress" class="scan-progress" :class="{ hidden: !scanVisible }">

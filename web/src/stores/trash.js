@@ -8,14 +8,14 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, json } from '../api/client.js'
 import { showToast, setStatus } from '../composables/useToast.js'
-import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { appConfirm, appAlert, appDialogChecked } from '../composables/useDialog.js'
 import { usePoll } from '../composables/usePoll.js'
 import { useSongsStore } from './songs.js'
 
 const TRASH_SIZE = 50
 const TRASH_AUDIO_EXTS = ['mp3', 'flac', 'm4a', 'ogg', 'wav', 'dsf', 'dff', 'ape', 'wma', 'aiff']
 
-// trashAudioExts（js:7690）：可试听的音频扩展名
+// trashAudioExts（js:7690）：可播放的音频扩展名
 export function trashCanPlay(path) {
   const ext = String(path || '').split('.').pop().toLowerCase()
   return TRASH_AUDIO_EXTS.indexOf(ext) >= 0
@@ -186,22 +186,26 @@ export const useTrashStore = defineStore('trash', () => {
     }
   }
 
-  // deleteSong（js:4426 deleteCurrentSong 移植）：单首移入回收站。
+  // deleteSong（js:4426 deleteCurrentSong 移植）：单首移入回收站；
+  // 勾选「彻底删除」时直接删除文件（permanent=1，不进回收站）。
   // 原实现另有 closeModal/焦点卡片选择/播放器关闭——属卡片/播放器域，由接线方处理。
   async function deleteSong(path, name) {
     const p = String(path || '')
     if (!p) return
     const ok = await appConfirm('确认将“' + (name || p) + '”移入回收站？\n可在操作历史中撤销恢复。', {
-      title: '移入回收站',
+      title: '删除文件',
       okText: '移入回收站',
+      extraText: '彻底删除',
+      extraDanger: true,
     })
     if (!ok) return
-    setStatus('正在移入回收站...')
+    const permanent = appDialogChecked()
+    setStatus(permanent ? '正在彻底删除...' : '正在移入回收站...')
     try {
-      const j = await json(await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' }))
+      const j = await json(await api('/api/delete?path=' + encodeURIComponent(p) + (permanent ? '&permanent=1' : ''), { method: 'POST' }))
       if (j.error) throw new Error(j.error)
       removeSongsFromList([p])
-      setStatus('已移入回收站: ' + p)
+      setStatus((permanent ? '已彻底删除: ' : '已移入回收站: ') + p)
     } catch (e) {
       setStatus('删除失败: ' + ((e && e.message) || e))
       appAlert('删除失败: ' + ((e && e.message) || e))
@@ -212,12 +216,15 @@ export const useTrashStore = defineStore('trash', () => {
   // 完成后 removeSongsFromList（原 applyDeletedPaths）；errors 时 appAlert 逐条文案照抄。
   async function deleteBatch(paths) {
     const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
-    if (!list.length) { appAlert('请先勾选要移入回收站的文件'); return }
+    if (!list.length) { appAlert('请先勾选要删除的文件'); return }
     const ok = await appConfirm('确认将选中的 ' + list.length + ' 个文件移入回收站？\n可在操作历史中撤销恢复。', {
-      title: '移入回收站',
+      title: '删除文件',
       okText: '移入回收站',
+      extraText: '彻底删除',
+      extraDanger: true,
     })
     if (!ok) return
+    const permanent = appDialogChecked()
     setStatus('正在移入回收站...')
     // 进度轮询（原 dupDeleteProgressStart：running 时更新条；停止由 POST 完成驱动）
     delProgress.value = { visible: true, pct: 0, info: '正在移入回收站...' }
@@ -241,7 +248,7 @@ export const useTrashStore = defineStore('trash', () => {
       const j = await json(await api('/api/deleteBatch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paths: list }),
+        body: JSON.stringify({ paths: list, permanent }),
       }))
       delPoll.stop()
       delProgress.value.visible = false
@@ -254,7 +261,7 @@ export const useTrashStore = defineStore('trash', () => {
         return
       }
       removeSongsFromList(deleted)
-      const msg = '已移入回收站 ' + deleted.length + ' 个文件' + (errors.length ? ('，失败 ' + errors.length + ' 个') : '')
+      const msg = (permanent ? '已彻底删除 ' : '已移入回收站 ') + deleted.length + ' 个文件' + (errors.length ? ('，失败 ' + errors.length + ' 个') : '')
       setStatus(msg)
       if (errors.length) {
         appAlert(msg + '\n' + errors.map((e) => (e.path || '') + ' → ' + (e.error || '')).join('\n'))
@@ -267,6 +274,42 @@ export const useTrashStore = defineStore('trash', () => {
     }
   }
 
+  // 彻底删除回收站条目（新增）：文件直接移除，不可恢复；
+  // 与 restore 对称，单个失败不影响其余，完成后重新拉取列表。
+  async function purge(paths) {
+    const list = (Array.isArray(paths) ? paths : []).filter(Boolean)
+    if (!list.length || actionBusy.value) return
+    const ok = await appConfirm(
+      list.length === 1
+        ? '确认彻底删除这个文件？\n文件将被直接删除，无法恢复。'
+        : '确认彻底删除选中的 ' + list.length + ' 个文件？\n文件将被直接删除，无法恢复。',
+      { title: '彻底删除', okText: '彻底删除', danger: true }
+    )
+    if (!ok) return
+    actionBusy.value = 'purge'
+    try {
+      const j = await json(await api('/api/trash/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: list }),
+      }))
+      const errs = j.errors || []
+      const removed = j.removed || []
+      if (errs.length) {
+        appAlert('部分文件彻底删除失败: ' + ((errs[0] && errs[0].error) || '未知错误'), { title: '删除结果' })
+      }
+      if (removed.length) {
+        showToast('已彻底删除 ' + removed.length + ' 个文件')
+        setStatus('已彻底删除 ' + removed.length + ' 个文件')
+      }
+      await trashFetch()
+    } catch (e) {
+      appAlert('彻底删除失败: ' + ((e && e.message) || e))
+    } finally {
+      actionBusy.value = ''
+    }
+  }
+
   function toggleSelected(path) {
     const i = selected.value.indexOf(path)
     if (i >= 0) selected.value.splice(i, 1)
@@ -276,7 +319,7 @@ export const useTrashStore = defineStore('trash', () => {
   return {
     query, lastData, page, size, open, selected, loading, loadError,
     entries, currentPage, totalPages, delProgress, actionBusy, restoreBusyPath,
-    trashFetch, openModal, closeModal, restore, restoreAll, empty,
+    trashFetch, openModal, closeModal, restore, restoreAll, empty, purge,
     deleteSong, deleteBatch, toggleSelected, removeSongsFromList, trashCanPlay,
   }
 })

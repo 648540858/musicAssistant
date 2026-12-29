@@ -17,6 +17,7 @@ import { useTrashStore } from './stores/trash.js'
 import { useSettingsStore } from './stores/settings.js'
 import { useOrganizeStore } from './stores/organize.js'
 import { useDuplicatesStore } from './stores/duplicates.js'
+import { useLowQualityStore } from './stores/lowQuality.js'
 import { useBatchTagStore } from './stores/batchTag.js'
 import { useFnMusicStore } from './stores/fnmusic.js'
 import ToastHost from './components/ToastHost.vue'
@@ -37,6 +38,7 @@ import HistoryModal from './components/HistoryModal.vue'
 import TrashModal from './components/TrashModal.vue'
 import OrganizeModal from './components/OrganizeModal.vue'
 import DuplicatesModal from './components/DuplicatesModal.vue'
+import LowQualityModal from './components/LowQualityModal.vue'
 import BatchTagModal from './components/BatchTagModal.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import FnMusicModal from './components/FnMusicModal.vue'
@@ -58,6 +60,7 @@ const trashStore = useTrashStore()
 const settingsStore = useSettingsStore()
 const organizeStore = useOrganizeStore()
 const duplicatesStore = useDuplicatesStore()
+const lowQualityStore = useLowQualityStore()
 const batchTagStore = useBatchTagStore()
 const fnStore = useFnMusicStore()
 const editStore = useEditStore()
@@ -87,7 +90,7 @@ function onWindowResizeSyncToolbar() { syncToolbarStickyTop() }
 onMounted(() => {
   initTheme()
   installModalDrag()
-  playerStore.init() // 绑定全局 <audio id="sharedAudio"> 事件（原 js:5860-5890 initPlayer）
+  playerStore.init() // 创建 MAOP 音频引擎（WebCodecs）+ 启动位置 tick
   artistsStore.init() // 原 load() 内 initArtistSidebar：PC 端默认展开歌手侧栏并预取统计
   songsStore.load() // 原 load()（js:3552）的首次加载部分
   fnStore.loadState() // 原 load() 内 loadFnMusicState(false)：加载飞牛状态/收藏（决定卡片 fn 按钮显隐与收藏态）
@@ -103,6 +106,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onWindowResizeSyncToolbar)
   if (toolbarResizeObserver) { toolbarResizeObserver.disconnect(); toolbarResizeObserver = null }
+  playerStore.dispose()
 })
 </script>
 
@@ -117,6 +121,7 @@ onBeforeUnmount(() => {
         @batch="batchTagStore.openModal()"
         @organize="organizeStore.openModal()"
         @tools="duplicatesStore.open()"
+        @lowquality="lowQualityStore.open()"
         @fn="fnStore.openView()"
         @stats="statsStore.openStats()"
         @trash="trashStore.openModal()"
@@ -125,7 +130,6 @@ onBeforeUnmount(() => {
       <SongCardList @play="playPath" @edit="editPath" />
     </div>
   </div>
-  <audio id="sharedAudio" preload="auto"></audio>
   <PlayerModal />
   <Playbar />
   <PlaylistPanel />
@@ -135,6 +139,7 @@ onBeforeUnmount(() => {
   <TrashModal />
   <OrganizeModal @close="organizeStore.closeModal()" />
   <DuplicatesModal @close="duplicatesStore.close()" @play="playPath" />
+  <LowQualityModal @close="lowQualityStore.close()" @play="playPath" />
   <BatchTagModal @close="batchTagStore.closeModal()" />
   <SettingsModal />
   <FnMusicModal />

@@ -73,10 +73,6 @@ type AppSettings struct {
 	LibraryRoots []string     `json:"libraryRoots,omitempty"`
 	// PreviewBitrate 播放压缩码率（kbps）。
 	PreviewBitrate int `json:"previewBitrate,omitempty"`
-	// TranscodeFormats 勾选需要转码为 MP3 预览流播放的格式。
-	// nil 表示未设置（读取时回退默认列表），空列表表示全部格式直接输出。
-	// JSON 标签不带 omitempty，以区分落盘时的 null 与 []。
-	TranscodeFormats []string `json:"transcode_formats"`
 	// HistoryRetentionDays 操作历史与回收站文件的自动清理保留期（天）。
 	// 0 表示不自动清理；未落盘时回退默认值 30。
 	HistoryRetentionDays int `json:"history_retention_days"`
@@ -87,20 +83,28 @@ type AppSettings struct {
 	// 保存清理设置时置为 now+2 小时，避免误选保留期导致立即清理；
 	// 0 表示无延迟。
 	CleanupNotBefore int64 `json:"cleanup_not_before,omitempty"`
+	// LowQualityFilters 低质清理页启用的识别分类（nil 未配置时使用默认值；
+	// 非 nil 空数组表示用户显式全部取消）。
+	LowQualityFilters []string `json:"low_quality_filters"`
+	// AcoustIDKey AcoustID API Key；非空表示指纹刮削启用在线识别。
+	AcoustIDKey string `json:"acoustid_key,omitempty"`
 }
 
 type storedAppSettings struct {
-	Providers            []string      `json:"providers"`
-	ScoreWeights         *ScoreWeights `json:"scoreWeights,omitempty"`
-	LibraryRoots         []string      `json:"libraryRoots,omitempty"`
-	PreviewBitrate       int           `json:"previewBitrate,omitempty"`
-	TranscodeFormats     *[]string     `json:"transcode_formats,omitempty"`
+	Providers      []string      `json:"providers"`
+	ScoreWeights   *ScoreWeights `json:"scoreWeights,omitempty"`
+	LibraryRoots   []string      `json:"libraryRoots,omitempty"`
+	PreviewBitrate int           `json:"previewBitrate,omitempty"`
 	// 指针类型以区分「未设置」（nil → 回退默认 30 天）与
 	// 「显式选择 0 天（不自动清理）」。
-	HistoryRetentionDays *int `json:"history_retention_days,omitempty"`
+	HistoryRetentionDays *int   `json:"history_retention_days,omitempty"`
 	DuplicatePriority    string `json:"duplicate_priority,omitempty"`
 	// CleanupNotBefore 自动清理延迟执行的截止时间（Unix 秒）。
 	CleanupNotBefore int64 `json:"cleanup_not_before,omitempty"`
+	// LowQualityFilters 使用切片区分未配置（nil）与显式空数组（全部取消）。
+	LowQualityFilters []string `json:"low_quality_filters,omitempty"`
+	// AcoustIDKey AcoustID API Key（留空表示仅使用库内指纹匹配）。
+	AcoustIDKey string `json:"acoustid_key,omitempty"`
 }
 
 func loadStoredAppSettings(configPath string) (storedAppSettings, error) {
@@ -247,9 +251,11 @@ func (a *App) saveHistoryRetention(days int) error {
 		ScoreWeights:         a.Settings.ScoreWeights,
 		LibraryRoots:         append([]string{}, a.Settings.LibraryRoots...),
 		PreviewBitrate:       a.Settings.PreviewBitrate,
-		TranscodeFormats:     cloneTranscodeFormats(a.Settings.TranscodeFormats),
 		HistoryRetentionDays: a.Settings.HistoryRetentionDays,
 		DuplicatePriority:    a.Settings.DuplicatePriority,
+		CleanupNotBefore:     a.Settings.CleanupNotBefore,
+		LowQualityFilters:    cloneStringSlice(a.Settings.LowQualityFilters),
+		AcoustIDKey:          a.Settings.AcoustIDKey,
 	}
 	a.settingsMu.RUnlock()
 	s.HistoryRetentionDays = days
@@ -263,51 +269,6 @@ func (a *App) saveHistoryRetention(days int) error {
 	a.Settings.CleanupNotBefore = s.CleanupNotBefore
 	a.settingsMu.Unlock()
 	return nil
-}
-
-// audioFormatOptions 设置界面可选的音频格式（与 supportedFormat 保持一致）。
-var audioFormatOptions = []string{"mp3", "flac", "ogg", "m4a", "wav", "dsf", "dff", "ape", "wma", "aiff"}
-
-// defaultTranscodeFormats 默认勾选转码的格式：浏览器无法直接播放的无损/特殊格式。
-func defaultTranscodeFormats() []string {
-	return []string{"flac", "dsf", "dff", "ape", "wma", "aiff"}
-}
-
-func validAudioFormat(f string) bool {
-	for _, o := range audioFormatOptions {
-		if f == o {
-			return true
-		}
-	}
-	return false
-}
-
-// normalizeTranscodeFormats 清洗转码格式列表：小写、去重、过滤非法值，并按固定顺序输出。
-// 输入为空时返回非 nil 的空列表，用于保留「全部直接输出」与「未设置」的区别。
-func normalizeTranscodeFormats(list []string) []string {
-	seen := map[string]bool{}
-	for _, f := range list {
-		f = strings.ToLower(strings.TrimSpace(f))
-		if f == "" || !validAudioFormat(f) {
-			continue
-		}
-		seen[f] = true
-	}
-	out := []string{}
-	for _, f := range audioFormatOptions {
-		if seen[f] {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// cloneTranscodeFormats 复制转码格式列表并保留 nil / 空列表的区别。
-func cloneTranscodeFormats(s []string) []string {
-	if s == nil {
-		return nil
-	}
-	return append([]string{}, s...)
 }
 
 // currentPreviewBitrate 返回当前播放压缩码率（kbps），未配置时回退到默认值。
@@ -338,23 +299,9 @@ func (a *App) currentDuplicatePriority() string {
 	return p
 }
 
-// currentTranscodeFormats 返回勾选转码播放的格式副本；未设置时回退到默认列表。
-func (a *App) currentTranscodeFormats() []string {
-	if a == nil {
-		return defaultTranscodeFormats()
-	}
-	a.settingsMu.RLock()
-	defer a.settingsMu.RUnlock()
-	f := a.Settings.TranscodeFormats
-	if f == nil {
-		return defaultTranscodeFormats()
-	}
-	return append([]string{}, f...)
-}
-
 func (a *App) settingsSnapshot() AppSettings {
 	if a == nil {
-		return AppSettings{Providers: canonicalProviderIDs(), ScoreWeights: defaultScoreWeights(), PreviewBitrate: defaultPreviewBitrate, TranscodeFormats: defaultTranscodeFormats(), HistoryRetentionDays: defaultHistoryRetentionDays, DuplicatePriority: defaultDuplicatePriority}
+		return AppSettings{Providers: canonicalProviderIDs(), ScoreWeights: defaultScoreWeights(), PreviewBitrate: defaultPreviewBitrate, HistoryRetentionDays: defaultHistoryRetentionDays, DuplicatePriority: defaultDuplicatePriority, LowQualityFilters: cloneStringSlice(defaultLowQualityFilters)}
 	}
 	a.settingsMu.RLock()
 	defer a.settingsMu.RUnlock()
@@ -362,18 +309,21 @@ func (a *App) settingsSnapshot() AppSettings {
 	weights := a.Settings.ScoreWeights
 	libraryRoots := append([]string{}, a.Settings.LibraryRoots...)
 	bitrate := a.Settings.PreviewBitrate
-	formats := cloneTranscodeFormats(a.Settings.TranscodeFormats)
 	retention := a.Settings.HistoryRetentionDays
 	priority := a.Settings.DuplicatePriority
 	cleanupNotBefore := a.Settings.CleanupNotBefore
+	lqFilters := cloneStringSlice(a.Settings.LowQualityFilters)
+	acoustIDKey := strings.TrimSpace(a.Settings.AcoustIDKey)
+	if lqFilters == nil {
+		lqFilters = cloneStringSlice(defaultLowQualityFilters)
+	} else {
+		lqFilters = normalizeLowQualityFilters(lqFilters)
+	}
 	if weights.total() <= 0 {
 		weights = defaultScoreWeights()
 	}
 	if bitrate <= 0 {
 		bitrate = defaultPreviewBitrate
-	}
-	if formats == nil {
-		formats = defaultTranscodeFormats()
 	}
 	if !validHistoryRetentionDays(retention) {
 		retention = defaultHistoryRetentionDays
@@ -381,7 +331,21 @@ func (a *App) settingsSnapshot() AppSettings {
 	if !validDuplicatePriority(priority) {
 		priority = defaultDuplicatePriority
 	}
-	return AppSettings{Providers: providers, ScoreWeights: weights, LibraryRoots: libraryRoots, PreviewBitrate: bitrate, TranscodeFormats: formats, HistoryRetentionDays: retention, DuplicatePriority: priority, CleanupNotBefore: cleanupNotBefore}
+	return AppSettings{Providers: providers, ScoreWeights: weights, LibraryRoots: libraryRoots, PreviewBitrate: bitrate, HistoryRetentionDays: retention, DuplicatePriority: priority, CleanupNotBefore: cleanupNotBefore, LowQualityFilters: lqFilters, AcoustIDKey: acoustIDKey}
+}
+
+// currentLowQualityFilters 返回当前低质识别选项；未配置/非法时回退默认值，
+// 显式保存空数组表示全部关闭。
+func (a *App) currentLowQualityFilters() []string {
+	if a == nil {
+		return cloneStringSlice(defaultLowQualityFilters)
+	}
+	a.settingsMu.RLock()
+	defer a.settingsMu.RUnlock()
+	if a.Settings.LowQualityFilters == nil {
+		return cloneStringSlice(defaultLowQualityFilters)
+	}
+	return normalizeLowQualityFilters(a.Settings.LowQualityFilters)
 }
 
 // currentLibraryRoots 返回运行中的音乐库根目录副本。
@@ -408,12 +372,13 @@ func (a *App) saveAppSettings(providers []string, weights ScoreWeights) error {
 	a.settingsMu.RLock()
 	libraryRoots := append([]string{}, a.Settings.LibraryRoots...)
 	bitrate := a.Settings.PreviewBitrate
-	formats := cloneTranscodeFormats(a.Settings.TranscodeFormats)
 	retention := a.Settings.HistoryRetentionDays
 	priority := a.Settings.DuplicatePriority
 	cleanupNotBefore := a.Settings.CleanupNotBefore
+	lqFilters := cloneStringSlice(a.Settings.LowQualityFilters)
+	acoustIDKey := a.Settings.AcoustIDKey
 	a.settingsMu.RUnlock()
-	s := AppSettings{Providers: norm, ScoreWeights: w, LibraryRoots: libraryRoots, PreviewBitrate: bitrate, TranscodeFormats: formats, HistoryRetentionDays: retention, DuplicatePriority: priority, CleanupNotBefore: cleanupNotBefore}
+	s := AppSettings{Providers: norm, ScoreWeights: w, LibraryRoots: libraryRoots, PreviewBitrate: bitrate, HistoryRetentionDays: retention, DuplicatePriority: priority, CleanupNotBefore: cleanupNotBefore, LowQualityFilters: lqFilters, AcoustIDKey: acoustIDKey}
 	if err := saveAppSettingsFile(settingsPath, s); err != nil {
 		return err
 	}
@@ -423,12 +388,11 @@ func (a *App) saveAppSettings(providers []string, weights ScoreWeights) error {
 	return nil
 }
 
-// saveAudioSettings 校验并持久化播放码率、转码格式与重复保留策略（至少提供一个字段）。
-// formatsProvided 为 true 时允许保存空列表，表示所有格式直接输出不转码。
+// saveAudioSettings 校验并持久化播放码率与重复保留策略（至少提供一个字段）。
 // priority 为空时保持现有策略不变；非空时必须合法。
-func (a *App) saveAudioSettings(bitrate int, formats []string, formatsProvided bool, priority string) error {
-	if bitrate <= 0 && !formatsProvided && priority == "" {
-		return errors.New("请至少提供播放码率、转码格式或重复保留策略")
+func (a *App) saveAudioSettings(bitrate int, priority string) error {
+	if bitrate <= 0 && priority == "" {
+		return errors.New("请至少提供播放码率或重复保留策略")
 	}
 	if bitrate > 0 && !validPreviewBitrate(bitrate) {
 		return errors.New("无效的播放码率，可选值：64 / 96 / 128 / 192")
@@ -446,17 +410,15 @@ func (a *App) saveAudioSettings(bitrate int, formats []string, formatsProvided b
 		ScoreWeights:         a.Settings.ScoreWeights,
 		LibraryRoots:         append([]string{}, a.Settings.LibraryRoots...),
 		PreviewBitrate:       a.Settings.PreviewBitrate,
-		TranscodeFormats:     cloneTranscodeFormats(a.Settings.TranscodeFormats),
 		HistoryRetentionDays: a.Settings.HistoryRetentionDays,
 		DuplicatePriority:    a.Settings.DuplicatePriority,
 		CleanupNotBefore:     a.Settings.CleanupNotBefore,
+		LowQualityFilters:    cloneStringSlice(a.Settings.LowQualityFilters),
+		AcoustIDKey:          a.Settings.AcoustIDKey,
 	}
 	a.settingsMu.RUnlock()
 	if bitrate > 0 {
 		s.PreviewBitrate = bitrate
-	}
-	if formatsProvided {
-		s.TranscodeFormats = normalizeTranscodeFormats(formats)
 	}
 	if priority != "" {
 		s.DuplicatePriority = priority
@@ -480,26 +442,30 @@ func settingsResponse(a *App) map[string]any {
 		})
 	}
 	return map[string]any{
-		"providers":                 snap.Providers,
-		"available_providers":       available,
-		"score_weights":             snap.ScoreWeights,
-		"library_roots":             a.currentLibraryRoots(),
-		"preview_bitrate":           snap.PreviewBitrate,
-		"preview_bitrate_options":   previewBitrateOptions,
-		"transcode_formats":         snap.TranscodeFormats,
-		"transcode_format_options":  audioFormatOptions,
-		"history_retention_days":    snap.HistoryRetentionDays,
-		"history_retention_options": historyRetentionOptions,
-		"duplicate_priority":        snap.DuplicatePriority,
+		"providers":                  snap.Providers,
+		"available_providers":        available,
+		"score_weights":              snap.ScoreWeights,
+		"library_roots":              a.currentLibraryRoots(),
+		"preview_bitrate":            snap.PreviewBitrate,
+		"preview_bitrate_options":    previewBitrateOptions,
+		"history_retention_days":     snap.HistoryRetentionDays,
+		"history_retention_options":  historyRetentionOptions,
+		"duplicate_priority":         snap.DuplicatePriority,
 		"duplicate_priority_options": duplicatePriorityOptions,
 		"duplicate_priority_labels":  duplicatePriorityLabels,
+		"low_quality_filters":        snap.LowQualityFilters,
+		"low_quality_filter_options": lowQualityFilterOptions,
+		"low_quality_defaults":       cloneStringSlice(defaultLowQualityFilters),
+		"acoustid_key":               snap.AcoustIDKey,
+		"acoustid_enabled":           snap.AcoustIDKey != "",
+		"acoustid_apply_url":         acoustidApplyURL,
 		"defaults": map[string]any{
 			"providers":              canonicalProviderIDs(),
 			"score_weights":          defaultScoreWeights(),
 			"preview_bitrate":        defaultPreviewBitrate,
-			"transcode_formats":      defaultTranscodeFormats(),
 			"history_retention_days": defaultHistoryRetentionDays,
 			"duplicate_priority":     defaultDuplicatePriority,
+			"low_quality_filters":    cloneStringSlice(defaultLowQualityFilters),
 		},
 	}
 }
@@ -539,15 +505,13 @@ func settingsHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	sendJson(w, 200, settingsResponse(a))
 }
 
-// audioSettingsHandler 提供播放码率与转码格式的读取与保存（独立于刮削设置，避免相互覆盖）。
+// audioSettingsHandler 提供播放码率与重复保留策略的读取与保存（独立于刮削设置，避免相互覆盖）。
 func audioSettingsHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodGet {
 		sendJson(w, 200, map[string]any{
-			"preview_bitrate":           a.currentPreviewBitrate(),
-			"preview_bitrate_options":   previewBitrateOptions,
-			"transcode_formats":         a.currentTranscodeFormats(),
-			"transcode_format_options":  audioFormatOptions,
-			"duplicate_priority":        a.currentDuplicatePriority(),
+			"preview_bitrate":            a.currentPreviewBitrate(),
+			"preview_bitrate_options":    previewBitrateOptions,
+			"duplicate_priority":         a.currentDuplicatePriority(),
 			"duplicate_priority_options": duplicatePriorityOptions,
 			"duplicate_priority_labels":  duplicatePriorityLabels,
 		})
@@ -562,24 +526,202 @@ func audioSettingsHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var body struct {
-		PreviewBitrate    int      `json:"preview_bitrate"`
-		TranscodeFormats  []string `json:"transcode_formats"`
-		DuplicatePriority string   `json:"duplicate_priority"`
+		PreviewBitrate    int    `json:"preview_bitrate"`
+		DuplicatePriority string `json:"duplicate_priority"`
 	}
 	if err := fnReadJSONBody(req, &body); err != nil {
 		sendError(w, 400, "请求体格式错误")
 		return
 	}
-	if err := a.saveAudioSettings(body.PreviewBitrate, body.TranscodeFormats, body.TranscodeFormats != nil, body.DuplicatePriority); err != nil {
+	if err := a.saveAudioSettings(body.PreviewBitrate, body.DuplicatePriority); err != nil {
 		sendError(w, 400, err.Error())
 		return
 	}
 	sendJson(w, 200, map[string]any{
 		"ok":                 true,
 		"preview_bitrate":    a.currentPreviewBitrate(),
-		"transcode_formats":  a.currentTranscodeFormats(),
 		"duplicate_priority": a.currentDuplicatePriority(),
 	})
+}
+
+// saveLowQualitySettings 校验并持久化低质清理页启用的识别分类。
+func (a *App) saveLowQualitySettings(filters []string) error {
+	if err := validateLowQualityFilters(filters); err != nil {
+		return err
+	}
+	norm := normalizeLowQualityFilters(filters)
+	settingsPath := a.settingsPath
+	if strings.TrimSpace(settingsPath) == "" {
+		settingsPath = path.Join(a.DataDir, "settings.json")
+	}
+	a.settingsMu.RLock()
+	s := AppSettings{
+		Providers:            append([]string{}, a.Settings.Providers...),
+		ScoreWeights:         a.Settings.ScoreWeights,
+		LibraryRoots:         append([]string{}, a.Settings.LibraryRoots...),
+		PreviewBitrate:       a.Settings.PreviewBitrate,
+		HistoryRetentionDays: a.Settings.HistoryRetentionDays,
+		DuplicatePriority:    a.Settings.DuplicatePriority,
+		CleanupNotBefore:     a.Settings.CleanupNotBefore,
+		LowQualityFilters:    cloneStringSlice(a.Settings.LowQualityFilters),
+		AcoustIDKey:          a.Settings.AcoustIDKey,
+	}
+	a.settingsMu.RUnlock()
+	s.LowQualityFilters = norm
+	if err := saveAppSettingsFile(settingsPath, s); err != nil {
+		return err
+	}
+	a.settingsMu.Lock()
+	a.Settings = s
+	a.settingsMu.Unlock()
+	lowQualityCacheClear()
+	return nil
+}
+
+func lowQualitySettingsResponse(a *App) map[string]any {
+	return map[string]any{
+		"ok":       true,
+		"filters":  a.currentLowQualityFilters(),
+		"options":  lowQualityFilterOptions,
+		"defaults": cloneStringSlice(defaultLowQualityFilters),
+	}
+}
+
+// lowQualitySettingsHandler 提供低质识别分类的读取与保存（GET/POST /api/settings/lowquality）。
+func lowQualitySettingsHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	if req.Method == http.MethodGet {
+		sendJson(w, 200, lowQualitySettingsResponse(a))
+		return
+	}
+	if req.Method != http.MethodPost {
+		sendError(w, 405, "method not allowed")
+		return
+	}
+	if a == nil {
+		sendError(w, 500, "应用未初始化")
+		return
+	}
+	var body struct {
+		Filters *[]string `json:"filters"`
+	}
+	if err := fnReadJSONBody(req, &body); err != nil {
+		sendError(w, 400, "请求体格式错误")
+		return
+	}
+	if body.Filters == nil {
+		sendError(w, 400, "缺少 filters 字段")
+		return
+	}
+	if err := a.saveLowQualitySettings(*body.Filters); err != nil {
+		sendError(w, 400, err.Error())
+		return
+	}
+	sendJson(w, 200, lowQualitySettingsResponse(a))
+}
+
+// currentAcoustIDKey 返回当前配置的 AcoustID API Key（未配置为空）。
+func (a *App) currentAcoustIDKey() string {
+	if a == nil {
+		return ""
+	}
+	a.settingsMu.RLock()
+	defer a.settingsMu.RUnlock()
+	return strings.TrimSpace(a.Settings.AcoustIDKey)
+}
+
+// normalizeAcoustIDKey 规范化并校验 AcoustID API Key；空字符串表示关闭在线识别。
+func normalizeAcoustIDKey(key string) (string, error) {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return "", nil
+	}
+	if len(k) > 128 {
+		return "", errors.New("AcoustID Key 过长")
+	}
+	if strings.ContainsAny(k, " \t\r\n") {
+		return "", errors.New("AcoustID Key 不能包含空白字符")
+	}
+	return k, nil
+}
+
+// saveAcoustIDSettings 校验并持久化 AcoustID API Key（留空表示仅使用库内指纹匹配）。
+func (a *App) saveAcoustIDSettings(key string) error {
+	k, err := normalizeAcoustIDKey(key)
+	if err != nil {
+		return err
+	}
+	settingsPath := a.settingsPath
+	if strings.TrimSpace(settingsPath) == "" {
+		settingsPath = path.Join(a.DataDir, "settings.json")
+	}
+	a.settingsMu.RLock()
+	s := AppSettings{
+		Providers:            append([]string{}, a.Settings.Providers...),
+		ScoreWeights:         a.Settings.ScoreWeights,
+		LibraryRoots:         append([]string{}, a.Settings.LibraryRoots...),
+		PreviewBitrate:       a.Settings.PreviewBitrate,
+		HistoryRetentionDays: a.Settings.HistoryRetentionDays,
+		DuplicatePriority:    a.Settings.DuplicatePriority,
+		CleanupNotBefore:     a.Settings.CleanupNotBefore,
+		LowQualityFilters:    cloneStringSlice(a.Settings.LowQualityFilters),
+		AcoustIDKey:          a.Settings.AcoustIDKey,
+	}
+	a.settingsMu.RUnlock()
+	s.AcoustIDKey = k
+	if err := saveAppSettingsFile(settingsPath, s); err != nil {
+		return err
+	}
+	a.settingsMu.Lock()
+	a.Settings.AcoustIDKey = k
+	a.settingsMu.Unlock()
+	return nil
+}
+
+func acoustIDSettingsResponse(a *App) map[string]any {
+	key := a.currentAcoustIDKey()
+	return map[string]any{
+		"ok":                 true,
+		"acoustid_key":       key,
+		"acoustid_enabled":   key != "",
+		"acoustid_apply_url": acoustidApplyURL,
+	}
+}
+
+// acoustIDSettingsHandler 提供 AcoustID Key 的读取与保存（GET/POST /api/settings/acoustid）。
+func acoustIDSettingsHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	if req.Method == http.MethodGet {
+		sendJson(w, 200, acoustIDSettingsResponse(a))
+		return
+	}
+	if req.Method != http.MethodPost {
+		sendError(w, 405, "method not allowed")
+		return
+	}
+	if a == nil {
+		sendError(w, 500, "应用未初始化")
+		return
+	}
+	var body struct {
+		AcoustIDKey *string `json:"acoustid_key"`
+	}
+	if err := fnReadJSONBody(req, &body); err != nil {
+		sendError(w, 400, "请求体格式错误")
+		return
+	}
+	if body.AcoustIDKey == nil {
+		sendError(w, 400, "缺少 acoustid_key 字段")
+		return
+	}
+	if err := a.saveAcoustIDSettings(*body.AcoustIDKey); err != nil {
+		sendError(w, 400, err.Error())
+		return
+	}
+	if a.currentAcoustIDKey() != "" {
+		logApp("AcoustID Key 已更新，指纹在线匹配已开启")
+	} else {
+		logApp("AcoustID Key 已清空，指纹刮削仅使用库内匹配")
+	}
+	sendJson(w, 200, acoustIDSettingsResponse(a))
 }
 
 // historyRetentionResponse 组装「操作历史自动清理」设置的响应内容。
@@ -593,8 +735,8 @@ func historyRetentionResponse(a *App) map[string]any {
 	}
 	trashFiles, trashBytes := trashTotals(a)
 	return map[string]any{
-		"ok":                      true,
-		"history_retention_days":  retention,
+		"ok":                        true,
+		"history_retention_days":    retention,
 		"history_retention_options": historyRetentionOptions,
 		"history_retention_labels": map[string]string{
 			"0":  "不自动清理",

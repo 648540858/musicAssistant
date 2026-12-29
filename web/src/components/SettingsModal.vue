@@ -149,15 +149,17 @@ function openHistory() { historyStore.openModal() }
             </div>
             <div class="settings-hint" id="setWeightSum">{{ weightLabel() }}</div>
             <div class="modal-actions" style="margin-top:10px"><span id="setScrapeStatus" class="scrape-hint">{{ settingsStore.scrapeStatus }}</span></div>
-          </div>
-          <!-- 音频：转码格式 / 码率 / 重复保留策略 -->
-          <div class="settings-section" data-tab="audio" :ref="setSectionRef('audio')">
-            <div class="settings-title">转码播放格式</div>
-            <div class="settings-check-list">
-              <label v-for="fm in settingsStore.transcodeFormatOptions" :key="fm" class="settings-check">
-                <input type="checkbox" class="set-transcode-fmt" :value="fm" v-model="settingsStore.transcodeFormats" @change="settingsStore.scheduleAudioSave()"> {{ String(fm).toUpperCase() }}
-              </label>
+            <div class="settings-title">AcoustID 指纹识别</div>
+            <div class="settings-hint" style="margin-bottom:6px">配置 AcoustID API Key 后，指纹刮削在库内未找到匹配时会调用 AcoustID 在线识别；留空则仅使用库内指纹匹配。修改后自动保存。</div>
+            <div class="set-lib-row">
+              <input id="setAcoustIDKey" v-model="settingsStore.acoustIDKey" placeholder="粘贴 AcoustID API Key" autocomplete="off" spellcheck="false" @input="settingsStore.scheduleAcoustIDSave()">
+              <button id="setAcoustIDApplyBtn" type="button" title="在新窗口打开 AcoustID Key 申请页面" @click="settingsStore.openAcoustIDApply()"><i class="iconfont ri-external-link-line"></i> 申请 Key</button>
+              <button id="setAcoustIDTestBtn" type="button" title="测试 AcoustID 服务的连通性" :disabled="settingsStore.acoustIDTestBusy" @click="settingsStore.testAcoustIDConnectivity()"><i class="iconfont ri-wifi-line"></i> 测试连接</button>
+              <span id="setAcoustIDStatus" class="scrape-hint acoustid-status" :class="{ ok: settingsStore.acoustIDTestTone === 'ok', warn: settingsStore.acoustIDTestTone === 'err' }">{{ settingsStore.acoustIDStatus }}</span>
             </div>
+          </div>
+          <!-- 音频：码率 / 重复保留策略 -->
+          <div class="settings-section" data-tab="audio" :ref="setSectionRef('audio')">
             <div class="settings-title">播放码率</div>
             <div class="settings-check-list" id="setBitrateList">
               <label v-for="kb in settingsStore.bitrateOptions" :key="kb" class="settings-check">
@@ -172,6 +174,23 @@ function openHistory() { historyStore.openModal() }
               </label>
             </div>
             <div class="settings-hint" id="setDupPriorityDesc">{{ settingsStore.dupPriorityDesc }}。用于「重复检测」的建议保留推荐，仍可手动调整勾选。</div>
+            <div class="settings-title" style="margin-top:16px">低质音频识别</div>
+            <div class="settings-hint" style="margin-bottom:6px">勾选后「低质清理」页面会按这些条件识别歌曲；仅用于标记和筛选，删除仍需手动确认。全部取消勾选则关闭识别。</div>
+            <div class="settings-hint" style="margin:8px 0 4px;font-weight:600">音质与时长</div>
+            <div class="settings-check-list settings-check-list-column" id="setLowQualityQualityList">
+              <label v-for="o in settingsStore.lowQualityQualityOptions" :key="o.code" class="settings-check" style="align-items:flex-start">
+                <input type="checkbox" class="set-low-quality" :value="o.code" v-model="settingsStore.lowQualityFilters" @change="settingsStore.scheduleLowQualitySave()">
+                <span>{{ o.label }}<span class="muted" style="font-size:11px"> —— {{ o.description }}</span></span>
+              </label>
+            </div>
+            <div class="settings-hint" style="margin:8px 0 4px;font-weight:600">版本类型</div>
+            <div class="settings-check-list settings-check-list-column" id="setLowQualityVersionList">
+              <label v-for="o in settingsStore.lowQualityVersionOptions" :key="o.code" class="settings-check" style="align-items:flex-start">
+                <input type="checkbox" class="set-low-quality" :value="o.code" v-model="settingsStore.lowQualityFilters" @change="settingsStore.scheduleLowQualitySave()">
+                <span>{{ o.label }}<span class="muted" style="font-size:11px"> —— {{ o.description }}</span></span>
+              </label>
+            </div>
+            <div class="modal-actions" style="margin-top:10px"><span id="setLowQualityStatus" class="scrape-hint">{{ settingsStore.lowQualityStatus }}</span></div>
           </div>
           <!-- 日志与历史 + 自动清理 -->
           <div class="settings-section" data-tab="log" :ref="setSectionRef('log')">

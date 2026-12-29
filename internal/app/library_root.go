@@ -147,10 +147,11 @@ func persistLibraryRoots(a *App, roots []string) error {
 		ScoreWeights:         a.Settings.ScoreWeights,
 		LibraryRoots:         append([]string{}, roots...),
 		PreviewBitrate:       a.Settings.PreviewBitrate,
-		TranscodeFormats:     cloneTranscodeFormats(a.Settings.TranscodeFormats),
 		HistoryRetentionDays: a.Settings.HistoryRetentionDays,
 		DuplicatePriority:    a.Settings.DuplicatePriority,
 		CleanupNotBefore:     a.Settings.CleanupNotBefore,
+		LowQualityFilters:    cloneStringSlice(a.Settings.LowQualityFilters),
+		AcoustIDKey:          a.Settings.AcoustIDKey,
 	}
 	a.Settings.LibraryRoots = append([]string{}, roots...)
 	a.settingsMu.Unlock()
@@ -172,6 +173,7 @@ func applyLibraryRoots(a *App, roots []string) (scanStarted bool, scanBusy bool,
 		_ = dbSaveRoots(a.DB, roots)
 	}
 	a.writeMu.Unlock()
+	migrateLegacyTrash(a)
 	switch e := startLibraryScan(a); {
 	case e == nil:
 		scanStarted = true

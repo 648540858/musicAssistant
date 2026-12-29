@@ -11,9 +11,12 @@ export const dialogState = reactive({
   danger: false,
   mode: 'confirm', // confirm | alert
   checkbox: null, // { label, checked }
+  extraText: '', // 第三个操作按钮（如「彻底删除」）；点击 = 确认并标记 extra
+  extraDanger: false,
 })
 
 let dialogResolve = null
+let extraChosen = false
 
 export function openAppDialog(opts) {
   opts = opts || {}
@@ -32,14 +35,17 @@ export function openAppDialog(opts) {
     dialogState.cancelText = opts.cancelText || '取消'
     dialogState.danger = !!opts.danger
     dialogState.checkbox = opts.checkbox ? { label: opts.checkbox.label || '', checked: !!opts.checkbox.checked } : null
+    extraChosen = false
+    dialogState.extraText = opts.extraText || ''
+    dialogState.extraDanger = !!opts.extraDanger
   })
 }
 
-// appDialogChecked()：确认框 checkbox 是否被勾选（原 appDialogChecked js:2267 移植；
-// 撤销确认框「遇见错误时继续撤销其余项目」→ continue_error=1）。
-// AppDialog.vue 关闭时把勾选状态写回 dialogState.checkbox.checked。
+// appDialogChecked()：确认框 checkbox 被勾选，或「彻底删除」附加按钮被点击
+// （extraChosen，由 AppDialog.vue 经 closeDialogExtra() 标记；每次开弹窗重置）。
+// 撤销确认框「遇见错误时继续撤销其余项目」→ continue_error=1（checkbox 路径）。
 export function appDialogChecked() {
-  return !!(dialogState.checkbox && dialogState.checkbox.checked)
+  return !!(extraChosen || (dialogState.checkbox && dialogState.checkbox.checked))
 }
 
 // closeDialog(result)：由 AppDialog.vue 调用；resolve(true/false)（与原 closeAppDialog 一致）。
@@ -50,9 +56,16 @@ export function closeDialog(result) {
   if (r) r(!!result)
 }
 
+// closeDialogExtra()：由 AppDialog.vue 的附加按钮（如「彻底删除」）调用；
+// resolve(true) 并标记 extraChosen（appDialogChecked() 返回 true）。
+export function closeDialogExtra() {
+  extraChosen = true
+  closeDialog(true)
+}
+
 export function appConfirm(message, opts) {
   opts = opts || {}
-  return openAppDialog({ mode: 'confirm', title: opts.title || '确认', message, okText: opts.okText || '确认', cancelText: opts.cancelText || '取消', danger: !!opts.danger, checkbox: opts.checkbox })
+  return openAppDialog({ mode: 'confirm', title: opts.title || '确认', message, okText: opts.okText || '确认', cancelText: opts.cancelText || '取消', danger: !!opts.danger, checkbox: opts.checkbox, extraText: opts.extraText || '', extraDanger: !!opts.extraDanger })
 }
 
 export function appAlert(message, opts) {

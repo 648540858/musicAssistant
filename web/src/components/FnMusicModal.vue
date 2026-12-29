@@ -157,7 +157,10 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
               <button type="button" id="fnLeftExportAllBtn" class="iconbtn" title="导出全部歌单备份" :disabled="!!fnStore.exportBusy" :aria-busy="fnStore.exportBusy==='all'" @click="fnStore.exportAllPlaylists()"><span v-if="fnStore.exportBusy==='all'" class="ma-spinner"></span><i v-else class="iconfont ri-download-2-line"></i></button>
               <button type="button" id="fnLeftImportPlBtn" class="iconbtn" title="从备份 JSON 导入歌单" :disabled="fnStore.importBusy" :aria-busy="fnStore.plImportBusy" @click="openFilePicker('pl')"><span v-if="fnStore.plImportBusy" class="ma-spinner"></span><i v-else class="iconfont ri-upload-2-line"></i></button>
             </div>
-            <div class="fn-left-search"><input id="fnPlSearch" v-model="fnStore.fnPlQuery" placeholder="搜索歌单名称"></div>
+            <div class="fn-left-search">
+              <input id="fnPlSearch" v-model="fnStore.fnPlQuery" placeholder="搜索歌单名称" @keydown.esc="fnStore.fnPlQuery = ''">
+              <button v-if="fnStore.fnPlQuery" class="search-clear-btn" type="button" title="清空搜索" aria-label="清空搜索" @click="fnStore.fnPlQuery = ''"><i class="iconfont ri-close-line"></i></button>
+            </div>
             <div class="fn-error" v-if="fnStore.fnStatus.error">{{ fnStore.fnStatus.error }}</div>
             <div class="fn-split-empty" v-if="!fnStore.fnStatus.configured">尚未配置飞牛音乐账号：请点击右上角“配置账号”完成登录。</div>
             <div id="fnSplitList" class="fn-split-list">
@@ -202,7 +205,7 @@ function rowDur(t) { return fmtAudioTime(Number(t.duration) || 0) }
           </div>
           <div id="fnImportProgInfo" class="muted" style="font-size:12px;margin-top:6px">{{ fnStore.importProgInfo }}</div>
         </div>
-            <div class="fn-split-search"><div class="fn-pl-form"><input id="fnRightSearch" :value="fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery" placeholder="搜索歌名 / 歌手 / 专辑" @input="onRightSearch($event.target.value)"></div></div>
+            <div class="fn-split-search"><div class="fn-pl-form fn-right-search-wrap"><input id="fnRightSearch" :value="fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery" placeholder="搜索歌名 / 歌手 / 专辑" @input="onRightSearch($event.target.value)" @keydown.esc="onRightSearch('')"><button v-if="fnStore.fnSelKind === 'fav' ? fnStore.fnFavQuery : fnStore.fnPlDetailQuery" class="search-clear-btn" type="button" title="清空搜索" aria-label="清空搜索" @click="onRightSearch('')"><i class="iconfont ri-close-line"></i></button></div></div>
             <div class="fn-split-right-body" id="fnRightListBody" @scroll="onRightListScroll">
               <Loading v-if="fnStore.fnTracksLoading && fnStore.fnSelKind === 'pl'" text="加载歌曲..." />
               <div class="fn-empty" v-else-if="!fnStore.rightTotal">

@@ -348,6 +348,89 @@ func undoOperation(a *App, op *Operation, continueOnError bool) ([]string, error
 		undoJobs.update(func(s *undoJobStatus) { s.Processed = 1; s.Current = op.Path })
 		a.refreshCatalog()
 		return nil, nil
+	case "repair":
+		backup := ""
+		if op.Details != nil {
+			if v, ok := op.Details["backup_path"].(string); ok {
+				backup = strings.TrimSpace(v)
+			}
+		}
+		if backup == "" {
+			return nil, fmt.Errorf("缺少原文件备份路径，无法撤销修复")
+		}
+		if _, err := os.Stat(backup); err != nil {
+			return nil, fmt.Errorf("回收站中找不到原文件备份，无法恢复: %s", backup)
+		}
+		if _, err := os.Stat(op.Path); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("读取当前文件失败: %v", err)
+		}
+		// Move the repaired file aside first so a failed restore can be rolled back.
+		curTmp := ""
+		if pathOccupied(op.Path) {
+			f, err := os.CreateTemp(filepath.Dir(op.Path), ".undo-repair-*")
+			if err != nil {
+				return nil, fmt.Errorf("创建撤销临时文件失败: %v", err)
+			}
+			curTmp = f.Name()
+			_ = f.Close()
+			_ = os.Remove(curTmp)
+			if err := os.Rename(op.Path, curTmp); err != nil {
+				return nil, fmt.Errorf("移动当前修复文件失败: %v", err)
+			}
+		}
+		if err := restoreFromTrash(backup, op.Path); err != nil {
+			if curTmp != "" {
+				_ = os.Rename(curTmp, op.Path)
+			}
+			return nil, fmt.Errorf("恢复原文件失败: %v", err)
+		}
+		if curTmp != "" {
+			_ = os.Remove(curTmp)
+		}
+		oldSong := a.songByPath(op.Path)
+		if oldSong.Path == "" {
+			oldSong = Song{Path: op.Path}
+		}
+		ns := makeSongEntry(op.Path, oldSong)
+		a.persistSong(ns)
+		changed := []string{}
+		if op.Details != nil {
+			if v, ok := op.Details["changed_fields"]; ok {
+				if arr, ok := v.([]any); ok {
+					for _, x := range arr {
+						if f, ok := x.(string); ok {
+							changed = append(changed, f)
+						}
+					}
+				} else if arr, ok := v.([]string); ok {
+					changed = append(changed, arr...)
+				}
+			}
+			beforeSources := map[string]string{}
+			if v, ok := op.Details["before_sources"]; ok {
+				if m, ok := v.(map[string]any); ok {
+					for k, vv := range m {
+						if sv, ok := vv.(string); ok {
+							beforeSources[k] = sv
+						}
+					}
+				}
+			}
+			if len(changed) > 0 {
+				upd := map[string]string{}
+				for _, f := range changed {
+					if src, ok := beforeSources[f]; ok {
+						upd[f] = src
+					} else {
+						upd[f] = "local"
+					}
+				}
+				_ = dbSetFieldSources(a.DB, op.Path, upd)
+			}
+		}
+		undoJobs.update(func(s *undoJobStatus) { s.Processed = 1; s.Current = op.Path })
+		a.refreshCatalog()
+		return nil, nil
 	case "delete":
 		moves := deleteUndoMoves(op)
 		if len(moves) == 0 {

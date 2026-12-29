@@ -1,13 +1,22 @@
 #!/bin/bash
-# Cross-compile MusicAssistant and produce fnOS .fpk files.
+# Package MusicAssistant and produce fnOS .fpk files.
 # Requires fnpack (https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64)
 # for the official packaging step. If fnpack is missing, uses a manual fallback
 # that matches the observed fnpack 1.2.3 output layout.
 #
-# ffmpeg is NOT bundled by default: the app probes for a system ffmpeg at
-# runtime (see resolveFFmpeg in audio.go). Set BUNDLE_FFMPEG=1 to bundle it
-# into the x86 package anyway (~70MB larger).
-
+# 预构建产物模式：打包不再编译任何代码（x86 与 arm 使用同一打包方式）。
+# - 二进制来自 prebuilt/（由 scripts/build-prebuilt.sh 生成）：
+#   - musicassistant-x86_64：旧 glibc 容器（debian bullseye，glibc 2.31）内
+#     CGO 构建，内置 go-astiav 转码（静态链接 FFmpeg n9.0 + libopus；输出
+#     MAOP/Opus 分帧流，前端 WebCodecs 直接解码，无外部 ffmpeg CLI 回退）。
+#     产物 glibc 符号需求 ≤ 2.31，兼容 glibc 较旧的目标机（fnOS）。
+#     禁止用构建主机（glibc 2.44）直接 CGO 构建：会携带主机 libm 的新版本
+#     符号（atan2f/sqrtf@GLIBC_2.43、cosh/sinh@2.44），目标机启动报
+#     "version `GLIBC_2.4x' not found"。
+#   - musicassistant-aarch64：CGO_ENABLED=0 纯 Go 交叉构建（!cgo 桩），
+#     内置解码不可用，需转码的格式无法播放。
+# - 打包只需要：prebuilt/ 产物 + 本脚本。不需要 docker / FFDEP / npm / Go。
+# - 代码或前端变更需要更新产物时：先 ./scripts/build-prebuilt.sh，再 ./build.sh。
 set -euo pipefail
 cd "$(dirname "$0")"
 PKG=musicassistant
@@ -22,43 +31,22 @@ APPNAME=musicassistant
   cat LICENSE
 } > "${PKG}/LICENSE"
 
-# ---- 前端构建：Vue 工程 → 静态产物 → Go 嵌入目录 ----
-# Vue 构建产物经 go:embed 嵌入 Go 二进制（internal/app/webdist，见 webui.go）。
-# 打包时必须重新生成，否则会用旧前端产物。仓库内已提交一份当前产物，
-# 保证无 npm 的环境也能 go build（此时跳过重建并提示）。
-sync_webdist() {
-  if ! command -v npm >/dev/null 2>&1; then
-    echo "[web] 未找到 npm：跳过前端构建（使用 internal/app/webdist 现有产物）"
-    return 0
-  fi
-  echo "[web] 构建 Vue 前端..."
-  ( cd web && { [ -d node_modules ] || npm ci; } && npm run build )
-  rm -rf internal/app/webdist
-  cp -r web/dist internal/app/webdist
-  echo "[web] 已同步到 internal/app/webdist（go:embed 嵌入二进制）"
-}
-sync_webdist
-
 build_fpk() {
   local platform="$1"      # x86 | arm
-  local goarch="$2"        # amd64 | arm64
+  local arch="$2"          # x86_64 | aarch64
+  local pre="prebuilt/musicassistant-${arch}"
   local out="musicassistant-${platform}.fpk"
 
-  rm -f "${PKG}/app/bin/musicassistant" "${PKG}/app/bin/ffmpeg" || true
-  echo "[${platform}] compiling Go binary..."
-  CGO_ENABLED=0 GOARCH="${goarch}" GOOS=linux go build -trimpath -ldflags="-s -w" -o "${PKG}/app/bin/musicassistant" ./cmd/musicassistant
-  if [ "${BUNDLE_FFMPEG:-0}" = "1" ]; then
-    if [ "${platform}" = "x86" ] && [ -x /home/lin/soft/ffmpeg/ffmpeg ]; then
-      echo "[${platform}] bundling ffmpeg for audio streaming transcode..."
-      cp /home/lin/soft/ffmpeg/ffmpeg "${PKG}/app/bin/ffmpeg"
-      chmod +x "${PKG}/app/bin/ffmpeg"
-    else
-      echo "[${platform}] BUNDLE_FFMPEG=1 但 ffmpeg 源不存在，跳过捆绑（运行时仍会自动探测系统 ffmpeg）"
-    fi
-  else
-    echo "[${platform}] 不捆绑 ffmpeg（运行时自动探测系统 ffmpeg；如需捆绑请用 BUNDLE_FFMPEG=1）"
+  if [ ! -f "${pre}" ]; then
+    echo "[${platform}] 缺少预构建产物 ${pre}；请先运行 ./scripts/build-prebuilt.sh" >&2
+    exit 1
   fi
 
+  # 清理历史可能残留的 ffmpeg 可执行文件（已全面改用内置解码，不做 CLI 回退）
+  rm -f "${PKG}/app/bin/musicassistant" "${PKG}/app/bin/ffmpeg" || true
+  echo "[${platform}] 使用预构建产物 ${pre}"
+  cp "${pre}" "${PKG}/app/bin/musicassistant"
+  chmod 0755 "${PKG}/app/bin/musicassistant"
   sed -i "s|^platform=.*|platform=${platform}|" "${PKG}/manifest"
 
   if command -v fnpack >/dev/null 2>&1; then
@@ -115,7 +103,7 @@ manual_pack() {
 }
 
 case "${1:-all}" in
-  x86) build_fpk x86 amd64 ;;
-  arm) build_fpk arm arm64 ;;
-  *)   build_fpk x86 amd64; build_fpk arm arm64 ;;
+  x86) build_fpk x86 x86_64 ;;
+  arm) build_fpk arm aarch64 ;;
+  *)   build_fpk x86 x86_64; build_fpk arm aarch64 ;;
 esac

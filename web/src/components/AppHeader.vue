@@ -56,6 +56,15 @@ const q = computed({
   set: (v) => { store.query = String(v || '') },
 })
 function onSearchChange() { store.reload() }
+function clearSearch() {
+  if (!store.query) return
+  store.query = ''
+  store.reload()
+}
+function refreshList() {
+  if (store.listLoading) return
+  store.reload()
+}
 
 // 回到顶部按钮：scrollY>300 显示（原 updateScrollTopBtn，js:7890-7892 区段）
 const showScrollTop = ref(false)
@@ -102,7 +111,8 @@ onBeforeUnmount(() => {
       <span class="search-icon">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
       </span>
-      <input id="q" v-model="q" class="input" placeholder="搜索歌 / 歌手 / 专辑 / 路径" @change="onSearchChange" @keydown.enter.prevent="onSearchChange" />
+      <input id="q" v-model="q" class="input" placeholder="搜索歌 / 歌手 / 专辑 / 路径" @change="onSearchChange" @keydown.enter.prevent="onSearchChange" @keydown.esc.prevent="clearSearch" />
+      <button v-if="q" class="search-clear-btn" type="button" title="清空搜索" aria-label="清空搜索" @click="clearSearch"><i class="iconfont ri-close-line"></i></button>
       <button id="scrollTopBtn" class="scroll-top-btn" :class="{ hidden: !showScrollTop }" type="button" title="回到顶部" aria-label="回到顶部" @click="scrollTop">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></svg>
       </button>
@@ -122,6 +132,10 @@ onBeforeUnmount(() => {
           </template>
         </CustomSelect>
       </span>
+      <button id="listRefreshBtn" class="hdr-folder-btn hdr-refresh-btn" type="button" title="刷新歌曲列表" aria-label="刷新歌曲列表" :disabled="store.listLoading" @click="refreshList">
+        <span v-if="store.listLoading" class="ma-spinner"></span>
+        <i v-else class="iconfont ri-refresh-line"></i>
+      </button>
     </div>
     <span id="artistChip" class="artist-chip" :class="{ hidden: !chipVisible }" title="当前歌手筛选">
       <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 20c0-3.3 3.6 6 8-6s8 2.7 8 6" /></svg>

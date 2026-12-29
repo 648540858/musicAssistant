@@ -7,6 +7,27 @@ import { setStatus } from '../composables/useToast.js'
 import { useFolderStore } from './folders.js'
 
 const PAGE_SIZE = 200
+const LIST_FETCH_TIMEOUT_MS = 20000
+
+// 带超时的 JSON 请求：避免网络连接被其它请求占满时 listLoading 永远为 true。
+async function fetchJsonWithTimeout(url, timeoutMs = LIST_FETCH_TIMEOUT_MS) {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null
+  let timer = null
+  if (ctrl) timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const r = await api(url, ctrl ? { signal: ctrl.signal } : {})
+    const tc = parseInt(r.headers.get('X-Total-Count') || '0', 10)
+    const data = await json(r)
+    return { response: r, total: tc, data }
+  } catch (e) {
+    if (e && (e.name === 'AbortError' || /aborted/i.test(String(e.message || '')))) {
+      throw new Error('请求超时')
+    }
+    throw e
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 export const useSongsStore = defineStore('songs', () => {
   const songs = ref([])
@@ -59,9 +80,9 @@ export const useSongsStore = defineStore('songs', () => {
     const seq = listSeq.value
     listLoading.value = true
     try {
-      const r = await api('/api/songs?' + buildArgs(append ? loadedCount.value : 0))
-      const tc = parseInt(r.headers.get('X-Total-Count') || '0', 10)
-      const rows = await json(r)
+      const res = await fetchJsonWithTimeout('/api/songs?' + buildArgs(append ? loadedCount.value : 0))
+      const tc = res.total
+      const rows = res.data
       if (seq !== listSeq.value) return null // 陈旧响应（期间发生了 reload）
       const list = Array.isArray(rows) ? rows : []
       if (!isNaN(tc)) totalCount.value = tc
@@ -84,6 +105,9 @@ export const useSongsStore = defineStore('songs', () => {
       loadError.value = String((e && e.message) || e)
       setStatus('加载歌曲列表失败: ' + loadError.value)
       return null
+    } finally {
+      // 兜底：只有当前请求仍是最新请求时才清理 loading，防止陈旧请求误清新请求的状态
+      if (seq === listSeq.value) listLoading.value = false
     }
   }
 
@@ -114,7 +138,7 @@ export const useSongsStore = defineStore('songs', () => {
     const folderFilter = useFolderStore().filter
     if (folderFilter) args.push('folder=' + encodeURIComponent(folderFilter))
     try {
-      const j = await json(await api('/api/songOffset?' + args.join('&')))
+      const j = (await fetchJsonWithTimeout('/api/songOffset?' + args.join('&'))).data
       if (typeof j.offset !== 'number' || j.offset < 0) {
         selectedPath.value = ''
         return

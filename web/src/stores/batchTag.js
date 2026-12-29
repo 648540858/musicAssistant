@@ -5,7 +5,7 @@
 // scope=filtered 时把当前列表筛选（q/artist/filter/folder）拼入参数。
 // folder 筛选属 folders.js 域（他人移植中），本 store 只取 songs.js 的 query/artistKey/filter。
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api, json } from '../api/client.js'
 import { useFolderStore } from './folders.js'
 import { usePoll } from '../composables/usePoll.js'
@@ -57,6 +57,40 @@ export const useBatchTagStore = defineStore('batchTag', () => {
   const resultText = ref('')
   const resultOk = ref(false) // true=ok 类，false=warn 类
   const poll = usePoll({ interval: 500, maxRetries: 10 }) // 照抄 pollScrapeJob 500ms + 重试上限
+  const repairPoll = usePoll({ interval: 500, maxRetries: 10 })
+
+  // 批量修复状态（刮削结束后后端返回的待修复歌曲）
+  const needRepair = ref(0)
+  const repairRunning = ref(false)
+  const repairDone = ref(false)
+  const repairTotal = ref(0)
+  const repairProcessed = ref(0)
+  const repairOK = ref(0)
+  const repairErrors = ref(0)
+  const repairCurrent = ref('')
+  const repairLastError = ref('')
+  const repairResultVisible = ref(false)
+  const repairResultText = ref('')
+  const repairResultOk = ref(true)
+
+  const repairVisible = computed(() => repairRunning.value || repairDone.value || needRepair.value > 0)
+  const repairDisabled = computed(() => repairRunning.value || needRepair.value <= 0)
+  const repairInfoText = computed(() => {
+    if (repairRunning.value) {
+      const cur = repairCurrent.value ? '（' + repairCurrent.value.split(/[\\/]/).pop() + '）' : ''
+      return '正在修复：' + repairProcessed.value + ' / ' + repairTotal.value + ' 首' + cur
+    }
+    if (repairDone.value && repairResultVisible.value) return repairResultText.value
+    if (needRepair.value > 0) {
+      return '发现 ' + needRepair.value + ' 首歌曲需要修复：文件容器无法写入标签，可重新封装为 FLAC 并写入本次刮削的元数据（原文件会备份到回收站）。'
+    }
+    return ''
+  })
+  const repairBtnText = computed(() => {
+    if (repairRunning.value) return '修复中...'
+    if (repairDone.value && needRepair.value > 0) return '重试修复 ' + needRepair.value + ' 首'
+    return '修复 ' + needRepair.value + ' 首'
+  })
 
   // ---- 筛选状态照抄（currentListFilterState js:6298 的 Vue 版）----
   function currentListFilterState() {
@@ -175,6 +209,129 @@ export const useBatchTagStore = defineStore('batchTag', () => {
     setStatus('刮削元数据失败: ' + msg)
   }
 
+  function syncRepairFromStatus(st) {
+    if (!st) return
+    needRepair.value = st.need_repair || 0
+    repairTotal.value = st.repair_total || repairTotal.value
+    repairProcessed.value = st.repair_processed || 0
+    repairOK.value = st.repair_ok || 0
+    repairErrors.value = st.repair_errors || 0
+    repairCurrent.value = st.repair_current || ''
+    repairLastError.value = st.repair_last_error || ''
+  }
+
+  function resetRepairState() {
+    repairPoll.stop()
+    needRepair.value = 0
+    repairRunning.value = false
+    repairDone.value = false
+    repairTotal.value = 0
+    repairProcessed.value = 0
+    repairOK.value = 0
+    repairErrors.value = 0
+    repairCurrent.value = ''
+    repairLastError.value = ''
+    repairResultVisible.value = false
+    repairResultText.value = ''
+    repairResultOk.value = true
+  }
+
+  function applyRepairDone(st) {
+    syncRepairFromStatus(st)
+    repairRunning.value = false
+    repairDone.value = true
+    repairResultVisible.value = true
+    const ok = st.repair_ok || 0
+    const errs = st.repair_errors || 0
+    const remain = st.need_repair || 0
+    let msg = '修复完成：成功 ' + ok + ' 首'
+    if (errs > 0) {
+      repairResultOk.value = false
+      msg += '，失败 ' + errs + ' 首'
+      if (remain > 0) msg += '，仍有 ' + remain + ' 首需要修复'
+      if (repairLastError.value) msg += '（最近错误：' + repairLastError.value + '）'
+    } else {
+      repairResultOk.value = true
+      if (remain > 0) msg += '，仍有 ' + remain + ' 首需要修复'
+    }
+    repairResultText.value = msg
+    setStatus(msg)
+    if (ok > 0) {
+      useSongsStore().reload()
+      refreshCheck()
+    }
+  }
+
+  function pollRepairJob() {
+    repairPoll.start(
+      () => api('/api/scrapeJob/status').then((r) => json(r)).then((st) => ({ done: false, data: st })),
+      {
+        onResult: (res) => {
+          const st = res.data || {}
+          syncRepairFromStatus(st)
+          if (st.repair_running) {
+            repairRunning.value = true
+            repairDone.value = false
+            repairResultVisible.value = false
+            setStatus('刮削元数据：正在修复 ' + (st.repair_processed || 0) + ' / ' + (st.repair_total || 0))
+            return
+          }
+          repairPoll.stop()
+          applyRepairDone(st)
+        },
+        onDone: () => {
+          repairPoll.stop()
+          repairRunning.value = false
+          repairDone.value = true
+          repairResultOk.value = false
+          repairResultVisible.value = true
+          repairResultText.value = '修复状态轮询失败'
+          setStatus('修复状态轮询失败')
+        },
+      }
+    )
+  }
+
+  async function repairAll() {
+    if (repairRunning.value) return
+    if (needRepair.value <= 0) return
+    repairResultVisible.value = false
+    repairDone.value = false
+    repairRunning.value = true
+    repairProcessed.value = 0
+    repairOK.value = 0
+    repairErrors.value = 0
+    repairCurrent.value = ''
+    repairLastError.value = ''
+    repairTotal.value = needRepair.value
+    setStatus('刮削元数据：准备修复...')
+    try {
+      const j = await api('/api/scrapeJob/repair', { method: 'POST' }).then((r) => json(r))
+      if (!j.started) {
+        repairRunning.value = false
+        needRepair.value = j.need_repair || 0
+        if (needRepair.value === 0) {
+          repairDone.value = true
+          repairResultVisible.value = true
+          repairResultOk.value = true
+          repairResultText.value = '没有需要修复的歌曲'
+        }
+        return
+      }
+      repairTotal.value = j.total || repairTotal.value
+      needRepair.value = j.need_repair || needRepair.value
+      pollRepairJob()
+    } catch (e) {
+      repairRunning.value = false
+      repairDone.value = true
+      repairResultVisible.value = true
+      repairResultOk.value = false
+      repairResultText.value = '修复失败: ' + String((e && e.message) || e)
+      setStatus('修复失败: ' + String((e && e.message) || e))
+      appAlert('修复失败: ' + String((e && e.message) || e))
+    }
+  }
+
   // btApplyJobDone 照抄 js:6416
   function applyJobDone(st, reloadAfter) {
     const target = st.target || 0
@@ -188,11 +345,16 @@ export const useBatchTagStore = defineStore('batchTag', () => {
       jobFailed(st.error)
       return
     } else {
-      const doneMsg = '刮削元数据完成：共处理 ' + processed + ' 首，成功 ' + ((st.ok || 0) - (st.noop || 0)) + ' 首，无变化 ' + (st.noop || 0) + ' 首，失败/跳过 ' + (st.errors || 0) + ' 首'
+      syncRepairFromStatus(st)
+      repairDone.value = false
+      repairResultVisible.value = false
+      let doneMsg = '刮削元数据完成：共处理 ' + processed + ' 首，成功 ' + ((st.ok || 0) - (st.noop || 0)) + ' 首，无变化 ' + (st.noop || 0) + ' 首，失败/跳过 ' + (st.errors || 0) + ' 首'
+      if ((st.need_repair || 0) > 0) doneMsg += '，需修复 ' + st.need_repair + ' 首'
       setProgress(processed, target, doneMsg)
       checkInfoText.value = doneMsg
       setStatus(doneMsg)
     }
+    if (st.canceled) syncRepairFromStatus(st)
     if (reloadAfter) {
       refreshCheck()
       const songsStore = useSongsStore()
@@ -232,6 +394,7 @@ export const useBatchTagStore = defineStore('batchTag', () => {
     try {
       const st = await api('/api/scrapeJob/status').then((r) => json(r))
       if (!open.value) return
+      syncRepairFromStatus(st)
       if (st && st.running) {
         setRunningUI(true)
         checkInfoCls.value = 'muted'
@@ -243,13 +406,22 @@ export const useBatchTagStore = defineStore('batchTag', () => {
       if (st && st.done && st.started_at && ((st.processed || 0) > 0 || st.canceled)) {
         setRunningUI(false)
         setProgress(st.processed || 0, st.target || 0, '')
-        const msg = st.canceled
+        let msg = st.canceled
           ? '上次刮削元数据已停止：共处理 ' + (st.processed || 0) + ' 首，成功 ' + ((st.ok || 0) - (st.noop || 0)) + ' 首'
           : '上次刮削元数据完成：共处理 ' + (st.processed || 0) + ' 首，成功 ' + ((st.ok || 0) - (st.noop || 0)) + ' 首，无变化 ' + (st.noop || 0) + ' 首，失败/跳过 ' + (st.errors || 0) + ' 首'
+        if ((st.need_repair || 0) > 0) msg += '，需修复 ' + st.need_repair + ' 首'
         setProgress(st.processed || 0, st.target || 0, msg)
         checkInfoText.value = msg
       } else {
         setRunningUI(false)
+      }
+      if (st && st.repair_running) {
+        repairRunning.value = true
+        repairDone.value = false
+        repairResultVisible.value = false
+        pollRepairJob()
+      } else if (st && st.repair_done && (st.repair_total || 0) > 0) {
+        applyRepairDone(st)
       }
     } catch (e) { /* 照抄 .catch(function(){}) */ }
   }
@@ -258,6 +430,7 @@ export const useBatchTagStore = defineStore('batchTag', () => {
   async function start() {
     const fields = selectedFields.value
     if (!fields.length) { appAlert('请至少选择一个要补充的标签'); return }
+    resetRepairState()
     resultVisible.value = false
     resultText.value = ''
     resultOk.value = true
@@ -329,6 +502,7 @@ export const useBatchTagStore = defineStore('batchTag', () => {
 
   function openModal() {
     open.value = true
+    resetRepairState()
     selectedFields.value = btFieldDefs.map((d) => d[0])
     scope.value = 'filtered'
     limit.value = 0
@@ -344,6 +518,7 @@ export const useBatchTagStore = defineStore('batchTag', () => {
     open.value = false
     // 照抄：modal 关闭后任务在后台继续（pollScrapeJob 的 btResult 存在性检查语义）
     poll.stop()
+    repairPoll.stop()
   }
 
   return {
@@ -351,7 +526,10 @@ export const useBatchTagStore = defineStore('batchTag', () => {
     checkInfoCls, checkInfoText,
     jobActive, stopBtnHidden, stopping, startDisabled, starting, progressVisible, progressPct, progressText,
     resultVisible, resultText, resultOk,
-    openModal, closeModal, refreshCheck, start, stop, pollJob, checkExistingJob,
+    needRepair, repairVisible, repairDisabled, repairInfoText, repairBtnText,
+    repairRunning, repairDone, repairTotal, repairProcessed, repairOK, repairErrors,
+    repairCurrent, repairLastError, repairResultVisible, repairResultText, repairResultOk,
+    openModal, closeModal, refreshCheck, start, stop, pollJob, checkExistingJob, repairAll,
     renderBatchTagFilterInfo, currentListFilterSummary,
   }
 })

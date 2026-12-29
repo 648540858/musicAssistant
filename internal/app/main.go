@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"musicassistant/internal/transcode"
 )
 
 // Run 是应用入口：解析命令行参数并启动服务；由 cmd/musicassistant 调用。
@@ -18,7 +20,6 @@ func Run() {
 	overwrite := "missing"
 	baseUrl := ""
 	sock := ""
-	ffmpegPath := ""
 	logDir := ""
 
 	args := os.Args
@@ -73,12 +74,6 @@ func Run() {
 				i += 2
 				continue
 			}
-		} else if a == "--ffmpeg" {
-			if i+1 < len(args) {
-				ffmpegPath = args[i+1]
-				i += 2
-				continue
-			}
 		} else if a == "--log-dir" {
 			if i+1 < len(args) {
 				logDir = args[i+1]
@@ -120,8 +115,6 @@ func Run() {
 			overwrite = strings.TrimPrefix(a, "--overwrite=")
 		} else if strings.HasPrefix(a, "--base-url=") {
 			baseUrl = strings.TrimPrefix(a, "--base-url=")
-		} else if strings.HasPrefix(a, "--ffmpeg=") {
-			ffmpegPath = strings.TrimPrefix(a, "--ffmpeg=")
 		} else if strings.HasPrefix(a, "--log-dir=") {
 			logDir = strings.TrimPrefix(a, "--log-dir=")
 		} else if strings.HasPrefix(a, "--fnmusic-url=") {
@@ -150,13 +143,16 @@ func Run() {
 
 	configuredLogDir = logDir
 	a := initApp(roots, dataDir, providers, proxy, overwrite, baseUrl)
-	a.FFmpeg = ffmpegPath
-	if ff := resolveFFmpeg(a.FFmpeg); ff != "" {
-		logApp("检测到 ffmpeg: %s（DSF/APE 等格式可转码播放）", ff)
+	initAstiavLogging()
+	if transcode.InProcessAvailable() {
+		logApp("内置音频解码已启用（go-astiav/FFmpeg n9.0）：DSF/APE 等格式转码为 OGG/Opus 播放")
 	} else {
-		logApp("未检测到 ffmpeg：DSF/APE 等需转码的格式无法播放（其他格式不受影响）；可用 --ffmpeg 指定路径或在系统中安装 ffmpeg")
+		logApp("当前为 !cgo 构建，内置音频解码不可用：需转码的格式（DSF/APE 等）无法播放（其他格式不受影响）")
 	}
 	globalApp = &a
+	globalApp.fingerprintBgEnabled = true
+	// 后台静默采集重复检测候选歌曲的音频指纹，不阻塞启动。
+	startFingerprintBackground(globalApp)
 	// Library data is loaded from SQLite immediately; scanning is triggered
 	// asynchronously from the UI so the gateway socket is ready right away.
 	// 启动后异步清理过期操作记录与回收站文件（保留期为 0 时跳过）。
@@ -219,7 +215,6 @@ Options:
   --proxy URL              provider proxy, best-effort
   --overwrite missing      missing | all | replace
   --base-url /app/name     route base path
-  --ffmpeg PATH            custom ffmpeg binary for audio streaming transcode
   --log-dir DIR            log directory (fnOS app data share: musicassistant/logs)
   --fnmusic-url URL        飞牛音乐地址（也可在页面“飞牛音乐”中配置或使用 data-dir/fnmusic.json）
   --fnmusic-user USER      飞牛音乐独立账号用户名

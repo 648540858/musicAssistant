@@ -36,12 +36,12 @@ func buildFLAC(sr, ch, bits int) []byte {
 	// minBlock / maxBlock = 4096
 	payload[0], payload[1] = 0x10, 0x00
 	payload[2], payload[3] = 0x10, 0x00
-	// bit88.. 起：sampleRate(20) channels-1(3) bps0-1(5) bps1-1(5)
+	// bit80.. 起：sampleRate(20) channels-1(3) bps-1(5) totalSamples(36)
 	b0 := bits - 1
-	payload[11] = byte(sr >> 12)
-	payload[12] = byte((sr >> 4) & 0xFF)
-	payload[13] = byte((sr&0xF)<<4) | byte((ch-1)<<1) | byte((b0>>4)&1)
-	payload[14] = byte((b0&0x0F)<<4) | byte((bits-1)&0x0F)
+	payload[10] = byte(sr >> 12)
+	payload[11] = byte((sr >> 4) & 0xFF)
+	payload[12] = byte((sr&0xF)<<4) | byte((ch-1)<<1) | byte((b0>>4)&1)
+	payload[13] = byte((b0&0x0F) << 4)
 	// 块头：type=0（STREAMINFO），last=0，长度 34
 	hdr := []byte{0x00, 0x00, 0x00, 0x22}
 	out := append([]byte("fLaC"), hdr...)

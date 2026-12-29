@@ -18,10 +18,22 @@ type AudioSpec struct {
 // audioSpecSupported 报告该格式是否值得尝试头部解析（用于旧索引回填判断）。
 func audioSpecSupported(format string) bool {
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "wav", "flac", "dsf", "aiff", "mp3", "ogg":
+	case "wav", "flac", "dsf", "dff", "aiff", "mp3", "ogg":
 		return true
 	}
 	return false
+}
+
+// audioSpecBackfillNeeded 判断旧索引条目是否需要重扫以回填规格/时长。
+// DFF 旧索引此前未解析采样率（哨兵 -1）且时长为 0，需要按新解析器刷新一次。
+func audioSpecBackfillNeeded(sampleRate int, format string) bool {
+	if !audioSpecSupported(format) {
+		return false
+	}
+	if sampleRate == 0 {
+		return true
+	}
+	return format == "dff" && sampleRate < 0
 }
 
 // derivedBitrateKbps 由文件大小与时长推算平均码率（kbps）。
@@ -45,13 +57,15 @@ func readAudioSpec(p string) (AudioSpec, bool) {
 		return AudioSpec{}, false
 	}
 	size := st.Size()
-	switch formatName(p) {
+	switch contentFormat(p) {
 	case "wav":
 		return wavAudioSpec(p, size)
 	case "flac":
 		return flacAudioSpec(p, size)
 	case "dsf":
 		return dsfAudioSpec(p, size)
+	case "dff":
+		return dffAudioSpec(p, size)
 	case "aiff":
 		return aiffAudioSpec(p, size)
 	case "mp3":
@@ -119,19 +133,26 @@ func flacAudioSpec(p string, size int64) (AudioSpec, bool) {
 		return AudioSpec{}, false
 	}
 	defer f.Close()
+	base := int64(0)
+	var id3hdr [10]byte
+	if n, _ := f.ReadAt(id3hdr[:], 0); n >= 10 {
+		if l := leadingID3TagLen(id3hdr[:]); l > 0 {
+			base = int64(l)
+		}
+	}
 	sig := make([]byte, 4)
-	if _, err := f.ReadAt(sig, 0); err != nil || string(sig) != "fLaC" {
+	if _, err := f.ReadAt(sig, base); err != nil || string(sig) != "fLaC" {
 		return AudioSpec{}, false
 	}
 	// STREAMINFO 必须是第一个元数据块（类型 0）。
 	hb := make([]byte, 4)
-	if _, err := f.ReadAt(hb, 4); err != nil {
+	if _, err := f.ReadAt(hb, base+4); err != nil {
 		return AudioSpec{}, false
 	}
 	hdr := beUint32(hb)
 	typ := int((hdr >> 24) & 0x7F)
 	blen := int64(hdr & 0xFFFFFF)
-	if typ != 0 || blen < 18 || 8+blen > size {
+	if typ != 0 || blen < 18 || base+8+blen > size {
 		return AudioSpec{}, false
 	}
 	n := blen
@@ -139,22 +160,22 @@ func flacAudioSpec(p string, size int64) (AudioSpec, bool) {
 		n = 34
 	}
 	payload := make([]byte, n)
-	if _, err := f.ReadAt(payload, 8); err != nil || int64(len(payload)) < n {
+	if _, err := f.ReadAt(payload, base+8); err != nil || int64(len(payload)) < n {
 		return AudioSpec{}, false
 	}
-	// 位布局（自 payload 起）：minBlock(16) maxBlock(16) minFrame(24) maxFrame(32)
-	// sampleRate(20) channels(3, 存 channels-1) bps0(4, 存 bps-1) bps1(4) totalSamples(36)
-	// 采样率起始于 bit 88，即 payload[11] 的高 8 位起。
+	// 位布局（自 payload 起）：minBlock(16) maxBlock(16) minFrame(24) maxFrame(24) = 80 bit，
+	// 随后 sampleRate(20) channels(3, 存 channels-1) bps(5, 存 bps-1) totalSamples(36)。
+	// 采样率起始于 bit 80，即 payload[10] 的高 8 位起。
 	if n < 14 {
 		return AudioSpec{}, false
 	}
 	if n < 15 {
 		return AudioSpec{}, false
 	}
-	sampleRate := int((uint32(payload[11])<<12 | uint32(payload[12])<<4 | uint32(payload[13])>>4) & 0xFFFFF)
-	channels := int((payload[13]>>1)&0x07) + 1 // bit108..110 = payload[13] 的 bit3..1
-	// bps0-1 占 5 位：bit111 在 payload[13] 最低位，bit112..115 在 payload[14] 高 4 位。
-	bps := int(((payload[13]&1)<<4 | payload[14]>>4)) + 1
+	sampleRate := int((uint32(payload[10])<<12 | uint32(payload[11])<<4 | uint32(payload[12])>>4) & 0xFFFFF)
+	channels := int((payload[12]>>1)&0x07) + 1 // bit100..102 = payload[12] 的 bit3..1
+	// bps 占 5 位：bit103 在 payload[12] 最低位，bit104..107 在 payload[13] 高 4 位。
+	bps := int(((payload[12]&1)<<4 | payload[13]>>4)) + 1
 	if sampleRate <= 0 || sampleRate > 1000000 || bps <= 0 || bps > 32 {
 		return AudioSpec{}, false
 	}
@@ -301,7 +322,7 @@ func ext80SampleRate(b []byte) float64 {
 	if len(b) < 10 {
 		return 0
 	}
-	sign := uint16(b[0])>>7 & 1
+	sign := uint16(b[0]) >> 7 & 1
 	exponent := int((uint16(b[0])&0x7F)<<8 | uint16(b[1]))
 	mantissa := binary.BigEndian.Uint64(b[2:10])
 	if exponent == 0 || mantissa == 0 {
@@ -358,7 +379,7 @@ func mp3AudioSpec(p string, size int64) (AudioSpec, bool) {
 	b2 := probe[idx+2]
 	versionBits := (b1 >> 3) & 0x03 // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
 	layerVal := (b1 >> 1) & 0x03    // 1=Layer3, 2=Layer2, 3=Layer1
-	brIdx := (b2 >> 3) & 0x0F // byte2: P(1) BBBB(4) SS(2) P(1)
+	brIdx := (b2 >> 3) & 0x0F       // byte2: P(1) BBBB(4) SS(2) P(1)
 	srIdx := (b2 >> 1) & 0x03
 	if brIdx == 0 || brIdx == 15 || srIdx == 3 {
 		return AudioSpec{}, false

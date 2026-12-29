@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"musicassistant/internal/fingerprint"
 )
 
 const defaultOrganizeTemplate = "{artist}/{album}/{artist} - {title}.{ext}"
@@ -728,6 +730,10 @@ type SongBrief struct {
 	SampleRate  int  `json:"sample_rate,omitempty"`
 	BitDepth    int  `json:"bit_depth,omitempty"`
 	HasCover    bool `json:"-"`
+	// 版本与指纹校验信息（疑似同曲不同版本组展示）：
+	VersionLabel     string  `json:"version_label,omitempty"`
+	Cluster          int     `json:"cluster,omitempty"`
+	FingerprintScore float64 `json:"fingerprint_score,omitempty"`
 }
 
 func songBrief(s Song) SongBrief {
@@ -843,11 +849,15 @@ func normalizeTitleForDuplicate(title string) string {
 // dupDetectStatus 重复检测进度状态：检测期间由前端轮询
 // /api/duplicates/progress 展示进度条。
 type dupDetectStatus struct {
-	Running    bool  `json:"running"`
-	Total      int   `json:"total"`
-	Processed  int   `json:"processed"`
-	StartedAt  int64 `json:"started_at,omitempty"`
-	FinishedAt int64 `json:"finished_at,omitempty"`
+	Running          bool   `json:"running"`
+	Total            int    `json:"total"`
+	Processed        int    `json:"processed"`
+	Stage            string `json:"stage,omitempty"`
+	FingerprintTotal int    `json:"fingerprint_total"`
+	FingerprintDone  int    `json:"fingerprint_done"`
+	FingerprintCache int    `json:"fingerprint_cached"`
+	StartedAt        int64  `json:"started_at,omitempty"`
+	FinishedAt       int64  `json:"finished_at,omitempty"`
 }
 
 var dupDetectStatusMu sync.Mutex
@@ -855,7 +865,27 @@ var dupDetectStatusCur dupDetectStatus
 
 func dupDetectBegin(total int) {
 	dupDetectStatusMu.Lock()
-	dupDetectStatusCur = dupDetectStatus{Running: true, Total: total, StartedAt: time.Now().Unix()}
+	dupDetectStatusCur = dupDetectStatus{Running: true, Total: total, Stage: "scanning", StartedAt: time.Now().Unix()}
+	dupDetectStatusMu.Unlock()
+}
+
+func dupDetectFingerprintBegin(total int) {
+	dupDetectStatusMu.Lock()
+	if dupDetectStatusCur.Running {
+		dupDetectStatusCur.Stage = "fingerprinting"
+		dupDetectStatusCur.FingerprintTotal = total
+		dupDetectStatusCur.FingerprintDone = 0
+		dupDetectStatusCur.FingerprintCache = 0
+	}
+	dupDetectStatusMu.Unlock()
+}
+
+func dupDetectFingerprintUpdate(done, cached int) {
+	dupDetectStatusMu.Lock()
+	if dupDetectStatusCur.Running {
+		dupDetectStatusCur.FingerprintDone = done
+		dupDetectStatusCur.FingerprintCache = cached
+	}
 	dupDetectStatusMu.Unlock()
 }
 
@@ -871,6 +901,7 @@ func dupDetectUpdate(processed int) {
 func dupDetectFinish() {
 	dupDetectStatusMu.Lock()
 	dupDetectStatusCur.Running = false
+	dupDetectStatusCur.Stage = "done"
 	dupDetectStatusCur.FinishedAt = time.Now().Unix()
 	dupDetectStatusMu.Unlock()
 }
@@ -883,6 +914,42 @@ func dupDetectProgressHandler(a *App, w http.ResponseWriter, req *http.Request) 
 }
 
 func duplicatesHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	if req.URL.Query().Get("async") == "1" {
+		started := startDuplicatesDetectionAsync(a)
+		sendJson(w, 200, map[string]any{"ok": true, "started": started})
+		return
+	}
+	sendJson(w, 200, computeDuplicates(a))
+}
+
+func startDuplicatesDetectionAsync(a *App) bool {
+	dupDetectStatusMu.Lock()
+	if dupDetectStatusCur.Running {
+		dupDetectStatusMu.Unlock()
+		return false
+	}
+	dupDetectStatusCur = dupDetectStatus{Running: true, Stage: "starting", StartedAt: time.Now().Unix()}
+	dupDetectStatusMu.Unlock()
+	go func() {
+		computeDuplicates(a)
+	}()
+	return true
+}
+
+func dupResultHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	groups, mode, tt, at, ok := dupCacheGet()
+	if !ok {
+		sendJson(w, 200, map[string]any{"ok": false, "error": "重复检测结果为空，请重新检测"})
+		return
+	}
+	sendJson(w, 200, map[string]any{
+		"ok": true, "priority": mode,
+		"track_total": tt, "album_total": at, "version_total": dupCacheVersionTotal(),
+		"summary": dupSummarize(groups),
+	})
+}
+
+func computeDuplicates(a *App) map[string]any {
 	mode := a.currentDuplicatePriority()
 	trackGroups := map[string][]Song{}
 	albumGroups := map[string][]Song{}
@@ -892,14 +959,14 @@ func duplicatesHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	for i := 0; i < len(songs); i++ {
 		s := songs[i]
 		rawArtist := strings.TrimSpace(s.Artist)
-		dupTitle := normalizeTitleForDuplicate(s.Title)
+		ver := dupParseVersion(s.Title, s.Album)
 		artistKey := normKey(rawArtist)
 		if isUnknown(rawArtist) {
 			artistKey = "__unknown__"
 		}
-		// 只有在歌手和歌名都存在的同歌手同歌名歌曲才视为重复曲目
-		if !isUnknown(rawArtist) && dupTitle != "" {
-			k := normKey(rawArtist) + "|" + normKey(dupTitle)
+		// 同歌手 + 去掉版本后缀后的基础歌名进入候选桶，再由指纹区分是否同一录音。
+		if !isUnknown(rawArtist) && ver.BaseTitle != "" {
+			k := normKey(rawArtist) + "|" + normKey(ver.BaseTitle)
 			trackGroups[k] = append(trackGroups[k], s)
 		}
 		album := normKey(s.Album)
@@ -911,6 +978,69 @@ func duplicatesHandler(a *App, w http.ResponseWriter, req *http.Request) {
 			dupDetectUpdate(i + 1)
 		}
 	}
+	// 先收集需要指纹校验的候选歌曲。
+	bucketKeys := make([]string, 0, len(trackGroups))
+	for k := range trackGroups {
+		bucketKeys = append(bucketKeys, k)
+	}
+	sort.Strings(bucketKeys)
+	candMap := map[string]Song{}
+	for _, k := range bucketKeys {
+		list := trackGroups[k]
+		if len(list) <= 1 {
+			continue
+		}
+		for _, s := range list {
+			candMap[s.Path] = s
+		}
+	}
+	candPaths := make([]string, 0, len(candMap))
+	for p := range candMap {
+		candPaths = append(candPaths, p)
+	}
+	sort.Strings(candPaths)
+
+	fpEnabled := dupFingerprintAvailable()
+	fps := map[string]fingerprint.Fingerprint{}
+	fingerprintTotal := len(candPaths)
+	if !fpEnabled {
+		fingerprintTotal = 0
+	}
+	dupDetectFingerprintBegin(fingerprintTotal)
+	if fpEnabled {
+		missingPaths := make([]string, 0)
+		fpCached := 0
+		for _, p := range candPaths {
+			s := candMap[p]
+			if fp, ok := dupLoadCachedFingerprint(a.DB, p, s.MTime, s.Size); ok {
+				fps[p] = fp
+				fpCached++
+			} else {
+				missingPaths = append(missingPaths, p)
+			}
+		}
+		if len(missingPaths) == 0 {
+			dupDetectFingerprintUpdate(len(candPaths), fpCached)
+		} else {
+			// 后台静默采集尚未完成：进入指纹采集阶段并实时更新进度。
+			dupDetectFingerprintUpdate(fpCached, fpCached)
+			fpDone := fpCached
+			for _, p := range missingPaths {
+				s := candMap[p]
+				if fp, fromCache, ok := fingerprintComputeShared(a, s); ok {
+					fps[p] = fp
+					if fromCache {
+						fpCached++
+					}
+				}
+				fpDone++
+				if fpDone%8 == 0 || fpDone == len(candPaths) {
+					dupDetectFingerprintUpdate(fpDone, fpCached)
+				}
+			}
+		}
+	}
+
 	// 专辑组先选保留目录，再据此约束歌曲组的保留项，保证两套推荐不冲突：
 	// 若歌曲副本位于所属重复专辑的保留目录中，优先保留该目录内的最佳副本，
 	// 其余非保留目录的文件统一推荐删除。
@@ -952,24 +1082,118 @@ func duplicatesHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		}
 		return albums[i].Key < albums[j].Key
 	})
+
 	tracks := []dupGroup{}
-	for k, list := range trackGroups {
+	versions := []dupGroup{}
+	for _, k := range bucketKeys {
+		list := trackGroups[k]
 		if len(list) <= 1 {
 			continue
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
 		briefs := make([]SongBrief, 0, len(list))
+		idxByPath := map[string]int{}
+		paths := make([]string, 0, len(list))
+		allFP := fpEnabled
 		for _, s := range list {
-			briefs = append(briefs, songBrief(s))
-		}
-		bestPath := dupPickTrackKeep(briefs, mode, albumKeepByPath)
-		recDelete := []string{}
-		for _, s := range list {
-			if s.Path != bestPath {
-				recDelete = append(recDelete, s.Path)
+			ver := dupParseVersion(s.Title, s.Album)
+			br := songBrief(s)
+			br.VersionLabel = ver.Label
+			idxByPath[s.Path] = len(briefs)
+			briefs = append(briefs, br)
+			paths = append(paths, s.Path)
+			if _, ok := fps[s.Path]; !ok {
+				allFP = false
 			}
 		}
-		tracks = append(tracks, dupGroup{Kind: "track", Key: k, Songs: briefs, Keep: bestPath, Delete: recDelete})
+		var clusters [][]string
+		scores := map[string]float64{}
+		if allFP {
+			clusters, scores = dupClusterRecordings(paths, fps)
+		} else {
+			// 指纹不可用/部分计算失败：若元数据已标注不同版本（如 Live 与录音室），
+			// 无法校验时按「未校验的疑似版本组」处理，不自动推荐删除。
+			labels := map[string]bool{}
+			hasUnlabeled := false
+			for _, br := range briefs {
+				if br.VersionLabel != "" {
+					labels[br.VersionLabel] = true
+				} else {
+					hasUnlabeled = true
+				}
+			}
+			if len(labels) > 1 || (len(labels) > 0 && hasUnlabeled) {
+				labelCluster := map[string]int{}
+				for i := range briefs {
+					lb := briefs[i].VersionLabel
+					if lb == "" {
+						lb = "未标注"
+						briefs[i].VersionLabel = lb
+					}
+					cid, ok := labelCluster[lb]
+					if !ok {
+						cid = len(labelCluster) + 1
+						labelCluster[lb] = cid
+					}
+					briefs[i].Cluster = cid
+				}
+				versions = append(versions, dupGroup{
+					Kind: "version", Key: k, Songs: briefs,
+					Verification: "unverified",
+					Reason:       "未能计算音频指纹，仅依据版本标签识别到多个版本，未自动推荐删除",
+				})
+				continue
+			}
+			// 无版本标签差异：回退到既有元数据分组行为。
+			clusters = [][]string{paths}
+		}
+		if len(clusters) <= 1 {
+			for p, sc := range scores {
+				if idx, ok := idxByPath[p]; ok {
+					briefs[idx].FingerprintScore = dupRoundScore(sc)
+				}
+			}
+			bestPath := dupPickTrackKeep(briefs, mode, albumKeepByPath)
+			recDelete := []string{}
+			for _, s := range list {
+				if s.Path != bestPath {
+					recDelete = append(recDelete, s.Path)
+				}
+			}
+			tracks = append(tracks, dupGroup{Kind: "track", Key: k, Songs: briefs, Keep: bestPath, Delete: recDelete})
+			continue
+		}
+		// 同一首歌存在多个不同录音（如现场版与录音室版）：单独分组，不推荐删除。
+		usedLabels := map[string]int{}
+		for ci, cl := range clusters {
+			label := ""
+			for _, p := range cl {
+				if idx, ok := idxByPath[p]; ok && briefs[idx].VersionLabel != "" {
+					label = briefs[idx].VersionLabel
+					break
+				}
+			}
+			if label == "" {
+				label = dupVersionFallbackLabel(ci)
+			}
+			usedLabels[label]++
+			if usedLabels[label] > 1 {
+				label = fmt.Sprintf("%s #%d", label, usedLabels[label])
+			}
+			for _, p := range cl {
+				idx := idxByPath[p]
+				briefs[idx].Cluster = ci + 1
+				briefs[idx].VersionLabel = label
+				if sc, ok := scores[p]; ok {
+					briefs[idx].FingerprintScore = dupRoundScore(sc)
+				}
+			}
+		}
+		versions = append(versions, dupGroup{
+			Kind: "version", Key: k, Songs: briefs,
+			Verification: "fingerprint",
+			Reason:       fmt.Sprintf("检测到 %d 个不同录音版本，未自动推荐删除", len(clusters)),
+		})
 	}
 	sort.Slice(tracks, func(i, j int) bool {
 		if len(tracks[i].Songs) != len(tracks[j].Songs) {
@@ -977,24 +1201,32 @@ func duplicatesHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		}
 		return tracks[i].Key < tracks[j].Key
 	})
-	groups := append(tracks, albums...)
+	sort.Slice(versions, func(i, j int) bool {
+		if len(versions[i].Songs) != len(versions[j].Songs) {
+			return len(versions[i].Songs) > len(versions[j].Songs)
+		}
+		return versions[i].Key < versions[j].Key
+	})
+	groups := append(append(tracks, versions...), albums...)
 	// 全量结果缓存在内存中：明细分页从这里读取，「移入回收站」基于缓存执行全部推荐项。
 	dupCacheSet(groups, mode)
-	sendJson(w, 200, map[string]any{
+	return map[string]any{
 		"ok": true, "priority": mode,
-		"track_total": len(tracks), "album_total": len(albums),
+		"track_total": len(tracks), "album_total": len(albums), "version_total": len(versions),
 		"summary": dupSummarize(groups),
-	})
+	}
 }
 
-// dupGroup 重复检测的统一分组（歌曲组/专辑组），供内存缓存、分页明细与批量删除共用。
+// dupGroup 重复检测的统一分组（歌曲组/专辑组/疑似版本组），供内存缓存、分页明细与批量删除共用。
 type dupGroup struct {
-	Kind    string      `json:"kind"`               // track=重复歌曲组 / album=重复专辑组
-	Key     string      `json:"key"`                // 分组键（归一化歌手+歌名 / 歌手+专辑）
-	Songs   []SongBrief `json:"songs"`              // 组内歌曲（按路径排序）
-	Keep    string      `json:"keep,omitempty"`     // 歌曲组：推荐保留的文件路径
-	KeepDir string      `json:"keep_dir,omitempty"` // 专辑组：推荐保留的目录
-	Delete  []string    `json:"delete,omitempty"`   // 推荐删除的文件路径
+	Kind         string      `json:"kind"`                   // track=重复歌曲组 / version=疑似同曲不同版本 / album=重复专辑组
+	Key          string      `json:"key"`                    // 分组键（归一化歌手+歌名 / 歌手+专辑）
+	Songs        []SongBrief `json:"songs"`                  // 组内歌曲（按路径排序）
+	Keep         string      `json:"keep,omitempty"`         // 歌曲组：推荐保留的文件路径
+	KeepDir      string      `json:"keep_dir,omitempty"`     // 专辑组：推荐保留的目录
+	Delete       []string    `json:"delete,omitempty"`       // 推荐删除的文件路径
+	Verification string      `json:"verification,omitempty"` // 版本组：fingerprint/unverified
+	Reason       string      `json:"reason,omitempty"`       // 版本组：未自动推荐的原因
 }
 
 // dupSummary 重复检测统计概览（基于全量分组计算）。
@@ -1003,6 +1235,8 @@ type dupSummary struct {
 	TrackSongs      int   `json:"track_songs"`
 	TrackDelete     int   `json:"track_delete"`
 	TrackDeleteSize int64 `json:"track_delete_size"`
+	VersionGroups   int   `json:"version_groups"`
+	VersionSongs    int   `json:"version_songs"`
 	AlbumGroups     int   `json:"album_groups"`
 	AlbumSongs      int   `json:"album_songs"`
 	AlbumDelete     int   `json:"album_delete"`
@@ -1013,12 +1247,13 @@ type dupSummary struct {
 // dupCache 重复检测结果的内存缓存：检测完成后保存全量分组，
 // 明细分页按页读取，「移入回收站」直接基于缓存执行全部推荐删除。
 type dupCache struct {
-	mu         sync.Mutex
-	built      bool
-	mode       string
-	groups     []dupGroup
-	trackTotal int
-	albumTotal int
+	mu           sync.Mutex
+	built        bool
+	mode         string
+	groups       []dupGroup
+	trackTotal   int
+	albumTotal   int
+	versionTotal int
 }
 
 var dupCacheStore = &dupCache{}
@@ -1026,11 +1261,14 @@ var dupCacheStore = &dupCache{}
 func dupCacheSet(groups []dupGroup, mode string) {
 	dupCacheStore.mu.Lock()
 	defer dupCacheStore.mu.Unlock()
-	tt, at := 0, 0
+	tt, at, vt := 0, 0, 0
 	for _, g := range groups {
-		if g.Kind == "track" {
+		switch g.Kind {
+		case "track":
 			tt++
-		} else {
+		case "version":
+			vt++
+		default:
 			at++
 		}
 	}
@@ -1039,6 +1277,7 @@ func dupCacheSet(groups []dupGroup, mode string) {
 	dupCacheStore.groups = groups
 	dupCacheStore.trackTotal = tt
 	dupCacheStore.albumTotal = at
+	dupCacheStore.versionTotal = vt
 }
 
 // dupCacheGet 返回缓存副本；未执行过检测（缓存为空）时 ok=false。
@@ -1049,6 +1288,16 @@ func dupCacheGet() ([]dupGroup, string, int, int, bool) {
 		return nil, "", 0, 0, false
 	}
 	return append([]dupGroup(nil), dupCacheStore.groups...), dupCacheStore.mode, dupCacheStore.trackTotal, dupCacheStore.albumTotal, true
+}
+
+// dupCacheVersionTotal 返回缓存中的疑似版本组数量。
+func dupCacheVersionTotal() int {
+	dupCacheStore.mu.Lock()
+	defer dupCacheStore.mu.Unlock()
+	if !dupCacheStore.built {
+		return 0
+	}
+	return dupCacheStore.versionTotal
 }
 
 // dupCacheRemovePaths 文件移入回收站后同步维护重复检测缓存：
@@ -1088,6 +1337,7 @@ func dupCacheRemovePaths(paths []string) {
 	albumKeepByPath := map[string]string{}
 	albumUpdates := map[int]dupGroup{}
 	at := 0
+	vt := 0
 	for i, lg := range leftovers {
 		if lg.kind != "album" {
 			continue
@@ -1124,6 +1374,16 @@ func dupCacheRemovePaths(paths []string) {
 	kept := make([]dupGroup, 0, len(leftovers))
 	tt := 0
 	for i, lg := range leftovers {
+		if lg.kind == "version" {
+			if len(lg.songs) < 2 {
+				continue
+			}
+			g := lg.orig
+			g.Songs = lg.songs
+			kept = append(kept, g)
+			vt++
+			continue
+		}
 		if lg.kind == "album" {
 			if g, ok := albumUpdates[i]; ok {
 				kept = append(kept, g)
@@ -1154,6 +1414,7 @@ func dupCacheRemovePaths(paths []string) {
 	dupCacheStore.groups = kept
 	dupCacheStore.trackTotal = tt
 	dupCacheStore.albumTotal = at
+	dupCacheStore.versionTotal = vt
 }
 
 func modeOrDefault(mode string) string {
@@ -1172,6 +1433,7 @@ func dupCacheClear() {
 	dupCacheStore.mode = ""
 	dupCacheStore.trackTotal = 0
 	dupCacheStore.albumTotal = 0
+	dupCacheStore.versionTotal = 0
 }
 
 // dupSummarize 基于全量分组计算统计概览（与前端旧版 dupComputeStats 口径一致）。
@@ -1182,13 +1444,18 @@ func dupSummarize(groups []dupGroup) dupSummary {
 		for _, s := range g.Songs {
 			sizes[s.Path] = s.Size
 		}
-		if g.Kind == "track" {
+		switch g.Kind {
+		case "track":
 			st.TrackGroups++
 			st.TrackSongs += len(g.Songs)
 			for _, d := range g.Delete {
 				st.TrackDelete++
 				st.TrackDeleteSize += sizes[d]
 			}
+			continue
+		case "version":
+			st.VersionGroups++
+			st.VersionSongs += len(g.Songs)
 			continue
 		}
 		st.AlbumGroups++
@@ -1274,12 +1541,14 @@ func dupDetailHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	sendJson(w, 200, map[string]any{
 		"ok": true, "page": page, "page_size": pageSize,
 		"total": len(groups), "track_total": trackTotal, "album_total": albumTotal,
-		"priority": mode, "groups": groups[start:end],
+		"version_total": dupCacheVersionTotal(),
+		"priority":      mode, "groups": groups[start:end],
 	})
 }
 
-// dupDeleteAllHandler 重复检测「移入回收站」：对缓存中的全部推荐删除项
-// 一次性执行（不再受前端可见分组数量限制），完成后同步刷新缓存并返回新概览。
+// dupDeleteAllHandler 重复检测批量删除：对缓存中的全部推荐删除项一次性执行
+// （不再受前端可见分组数量限制），完成后同步刷新缓存并返回新概览。
+// permanent=1 时彻底删除（不进回收站、不可恢复）。
 func dupDeleteAllHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		sendError(w, 405, "method not allowed")
@@ -1295,7 +1564,8 @@ func dupDeleteAllHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		sendError(w, 400, "没有可删除的重复文件，请刷新重新检测")
 		return
 	}
-	deleted, errorsList := deleteBatchCore(a, paths)
+	permanent := queryValue(req, "permanent") == "1" || queryValue(req, "permanent") == "true"
+	deleted, errorsList := deleteBatchCore(a, paths, permanent)
 	dupCacheRemovePaths(deleted)
 	// 基于最新缓存返回概览，前端可直接用于刷新统计视图。
 	groups2, mode2, tt2, at2, ok2 := dupCacheGet()
@@ -1305,6 +1575,7 @@ func dupDeleteAllHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	}
 	sendJson(w, 200, map[string]any{
 		"ok": true, "deleted": deleted, "errors": errorsList,
-		"priority": mode2, "track_total": tt2, "album_total": at2, "summary": st,
+		"priority": mode2, "track_total": tt2, "album_total": at2,
+		"version_total": dupCacheVersionTotal(), "summary": st,
 	})
 }

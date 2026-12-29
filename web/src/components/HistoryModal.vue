@@ -44,17 +44,27 @@ function deletePaths(o) {
 }
 
 // 状态/按钮判定（照抄 stateHtml/actionHtml）：已撤销 → 状态徽标；
-// 旧版永久删除 → permanent 徽标；其余 → 撤销按钮
+// 永久删除 → permanent 徽标；其余 → 撤销按钮。
+// 新版彻底删除记录带 details.permanent 标记；旧版永久删除记录无任何标记，
+// 同样不可恢复，但文案区分。
 function isUndone(o) { return !!o.undone }
+function isPermDelete(o) { return o.type === 'delete' && !!(o.details && o.details.permanent) }
 function isPermanent(o) { return o.type === 'delete' && !deleteOpUndoable(o) }
 function canUndo(o) { return !isUndone(o) && !isPermanent(o) }
+function opTypeInfo(o) {
+  const info = histTypeInfo(o.type)
+  return o.type === 'delete' && isPermDelete(o) ? { ...info, label: '彻底删除' } : info
+}
 </script>
 
 <template>
   <ModalShell :open="store.open" title="操作历史" overlay-class="modal history-modal" @close="store.closeModal()">
     <template #body>
       <div class="hist-toolbar">
-        <input class="hist-search" placeholder="搜索路径、操作类型、来源..." :value="store.query" @input="store.query = $event.target.value">
+        <div class="hist-search-wrap">
+          <input class="hist-search" placeholder="搜索路径、操作类型、来源..." :value="store.query" @input="store.query = $event.target.value" @keydown.esc="store.query = ''">
+          <button v-if="store.query" class="search-clear-btn hist-search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="store.query = ''"><i class="iconfont ri-close-line"></i></button>
+        </div>
         <button :disabled="store.loading" :aria-busy="store.loading" @click="store.loadHistory(true)"><span v-if="store.loading" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> 刷新</button>
         <button v-show="store.hasMore" :disabled="store.loading" :aria-busy="store.loading" @click="store.loadHistory(false)"><span v-if="store.loading" class="ma-spinner"></span><i v-else class="iconfont ri-arrow-down-line"></i> 加载更多</button>
         <button title="清空全部操作记录（回收站文件不受影响）" :disabled="store.clearing" :aria-busy="store.clearing" @click="store.historyClear()"><span v-if="store.clearing" class="ma-spinner"></span><i v-else class="iconfont ri-delete-bin-line"></i> {{ store.clearing ? '清空中...' : '清空历史' }}</button>
@@ -94,11 +104,11 @@ function canUndo(o) { return !isUndone(o) && !isPermanent(o) }
           :class="['kind-' + histTypeInfo(o.type).cls, { undone: isUndone(o) }]"
         >
           <div class="hist-card-top">
-            <span class="hist-type"><i class="iconfont" :class="histTypeInfo(o.type).icon"></i>{{ histTypeInfo(o.type).label }}</span>
+            <span class="hist-type"><i class="iconfont" :class="opTypeInfo(o).icon"></i>{{ opTypeInfo(o).label }}</span>
             <span class="hist-id">#{{ o.id }}</span>
             <span class="hist-time">{{ opTime(o) }}</span>
             <span v-if="isUndone(o)" class="hist-state undone">已撤销</span>
-            <span v-else-if="isPermanent(o)" class="hist-state permanent">永久删除（旧记录，不可恢复）</span>
+            <span v-else-if="isPermanent(o)" class="hist-state permanent">{{ isPermDelete(o) ? '彻底删除（不可恢复）' : '永久删除（旧记录，不可恢复）' }}</span>
             <span class="hist-source">来源: {{ o.source || '-' }}</span>
             <button v-if="canUndo(o)" class="hist-undo-btn" :disabled="store.undoingId !== null" :aria-busy="store.undoingId === o.id" @click="store.undoOp(o.id)"><span v-if="store.undoingId === o.id" class="ma-spinner"></span><i v-else class="iconfont ri-refresh-line"></i> {{ store.undoingId === o.id ? '撤销中...' : '撤销' }}</button>
           </div>
@@ -112,7 +122,7 @@ function canUndo(o) { return !isUndone(o) && !isPermanent(o) }
             <div v-if="moveList(o).length > 50" class="hist-move-line">...还有 {{ moveList(o).length - 50 }} 个</div>
           </details>
           <details v-if="o.type === 'delete' && deletePaths(o).length > 1" class="hist-details">
-            <summary>查看移入回收站明细（{{ deletePaths(o).length }} 个文件）</summary>
+            <summary>查看{{ isPermDelete(o) ? '彻底删除' : '移入回收站' }}明细（{{ deletePaths(o).length }} 个文件）</summary>
             <div v-for="(dp, i) in deletePaths(o).slice(0, 50)" :key="i" class="hist-move-line">{{ dp }}</div>
             <div v-if="deletePaths(o).length > 50" class="hist-move-line">...还有 {{ deletePaths(o).length - 50 }} 个</div>
           </details>

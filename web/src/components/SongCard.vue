@@ -2,10 +2,11 @@
 // 单张歌曲卡片（原 buildCard js:3894-3945 移植）。
 // 封面：hasCover 时先显示 .cover-loading 占位动画，img 加载完成则移除；失败/无封面显示 .cover-placeholder 图标。
 // 脚部按钮照抄原版：收藏（fn-fav-btn）/ 加入歌单（fn-addpl-btn）/ 下载（download-btn）/ 编辑（edit-btn）/ 删除（edit-btn del-btn）。
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { api, json, base } from '../api/client.js'
 import { setStatus } from '../composables/useToast.js'
 import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { acquireCoverJob, observeVisibility } from '../composables/useCoverLoader.js'
 import { useSongsStore } from '../stores/songs.js'
 import { useFnMusicStore } from '../stores/fnmusic.js'
 import { useEditStore } from '../stores/edit.js'
@@ -27,15 +28,71 @@ const path = computed(() => props.song.path || '')
 // 飞牛收藏状态（原 fnIsFavorite / refreshFnFavoriteUI 更新 .fn-fav-btn）
 const favNow = computed(() => !!fnStore.isFavorite(path.value))
 
+const cardEl = ref(null)
 // 封面状态：loading（占位动画）→ ok（图片已加载）；empty/error → 图标占位
 const coverState = ref(props.song.hasCover ? 'loading' : 'empty')
 const coverSrc = computed(() =>
   base + '/api/cover?path=' + encodeURIComponent(props.song.path || '') + '&t=' + encodeURIComponent(String(props.song.updated || '0'))
 )
+// 仅当卡片进入视口附近且拿到并发槽位后才真正赋值给 <img>，避免滚动时堆积大量封面请求占满连接
+const imgSrc = ref('')
+let coverJob = null
+let stopObserve = null
+let visibleNow = false
 const fmtLabel = computed(() => String(props.song.format || 'audio').toUpperCase())
 
-function onCoverLoad() { coverState.value = 'ok' }
-function onCoverError() { coverState.value = 'error' }
+function beginCoverJob() {
+  if (!props.song.hasCover || coverState.value === 'ok' || coverState.value === 'error' || coverJob || !visibleNow) return
+  coverState.value = 'loading'
+  coverJob = acquireCoverJob(
+    () => { imgSrc.value = coverSrc.value },
+    () => { coverState.value = 'error'; imgSrc.value = ''; coverJob = null }
+  )
+}
+function cancelCoverJob() {
+  if (coverJob) {
+    coverJob.release()
+    coverJob = null
+  }
+}
+function onCoverLoad() {
+  coverState.value = 'ok'
+  cancelCoverJob()
+}
+function onCoverError() {
+  coverState.value = 'error'
+  imgSrc.value = ''
+  cancelCoverJob()
+}
+function resetCover() {
+  cancelCoverJob()
+  imgSrc.value = ''
+  if (!props.song.hasCover) {
+    coverState.value = 'empty'
+    return
+  }
+  coverState.value = 'loading'
+  beginCoverJob()
+}
+
+watch(() => [props.song.hasCover, coverSrc.value], () => {
+  resetCover()
+})
+
+onMounted(() => {
+  stopObserve = observeVisibility(cardEl.value, (isVisible) => {
+    visibleNow = isVisible
+    if (isVisible) beginCoverJob()
+    else if (coverJob && !coverJob.started) cancelCoverJob()
+  })
+})
+
+onBeforeUnmount(() => {
+  if (stopObserve) stopObserve()
+  stopObserve = null
+  cancelCoverJob()
+  imgSrc.value = ''
+})
 
 const title = String(props.song.title || '').trim()
 const artistRaw = String(props.song.artist || '').trim()
@@ -100,11 +157,11 @@ async function onDelete() {
 </script>
 
 <template>
-  <div class="card" :class="{ selected }" :title="song.path || ''" :data-path="song.path || ''" @click="onCardClick">
+  <div ref="cardEl" class="card" :class="{ selected }" :title="song.path || ''" :data-path="song.path || ''" @click="onCardClick">
     <div class="card-cover">
       <template v-if="song.hasCover && coverState !== 'error'">
         <span v-if="coverState === 'loading'" class="cover-loading"><span class="ma-spinner"></span></span>
-        <img :src="coverSrc" loading="lazy" decoding="async" :alt="title || 'cover'" :data-fmt="fmtLabel" @load="onCoverLoad" @error="onCoverError" />
+        <img v-if="imgSrc" :src="imgSrc" loading="lazy" decoding="async" :alt="title || 'cover'" :data-fmt="fmtLabel" @load="onCoverLoad" @error="onCoverError" />
       </template>
       <span v-else class="cover-placeholder"><i class="iconfont ri-music-2-fill"></i></span>
       <span class="fmt-pill">{{ fmtLabel }}</span>

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,27 +16,49 @@ import (
 	"time"
 )
 
-// trashDirName 是应用级回收站在每个音乐库根目录下的目录名。
-// 以 . 开头，扫描器 / 文件浏览 / 授权检测都会自动跳过隐藏目录，
-// 因此回收站内容不会出现在曲库列表中，但可以在飞牛文件管理里查看和移动。
+// trashDirName 是旧版应用回收站在每个音乐库根目录下的目录名。
+// 新版本回收站已移出音乐库目录，放到 DataDir/trash/<root-hash>，避免
+// 飞牛音乐等扫描同一音乐目录时把回收站歌曲重新扫入曲库。
 const trashDirName = ".musicassistant-trash"
 
 // trashRootFor 返回音乐库根目录 root 对应的回收站目录。
-func trashRootFor(root string) string {
+// 回收站放在应用数据目录下，与音乐库根目录彻底分离；没有 DataDir 时
+// 回退到旧行为（库内隐藏目录）。
+func trashRootFor(a *App, root string) string {
+	rootClean := filepath.Clean(root)
+	if a == nil || strings.TrimSpace(a.DataDir) == "" {
+		return filepath.Join(rootClean, trashDirName)
+	}
+	sum := sha1.Sum([]byte(rootClean))
+	return filepath.Join(a.DataDir, "trash", hex.EncodeToString(sum[:]))
+}
+
+func legacyTrashRootFor(root string) string {
 	return filepath.Join(filepath.Clean(root), trashDirName)
+}
+
+// trashRootsFor 返回 root 的回收站目录候选：新位置 + 旧版库内隐藏目录
+// （兼容升级前已移入回收站的文件）。
+func trashRootsFor(a *App, root string) []string {
+	newRoot := filepath.Clean(trashRootFor(a, root))
+	legacy := filepath.Clean(legacyTrashRootFor(root))
+	if newRoot == legacy {
+		return []string{newRoot}
+	}
+	return []string{newRoot, legacy}
 }
 
 // uniqueTrashDest 计算原库内文件 orig 移入回收站后的目标路径：
 // 保持相对目录结构不变；若同名文件已占用（此前移入过且未清空），
 // 在扩展名前追加 " (N)" 避免覆盖。
-func uniqueTrashDest(root, orig string) (string, error) {
+func uniqueTrashDest(a *App, root, orig string) (string, error) {
 	rootClean := filepath.Clean(root)
 	clean := filepath.Clean(orig)
 	rel, err := filepath.Rel(rootClean, clean)
 	if err != nil || rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("路径不在音乐库目录内，无法移入回收站: %s", clean)
 	}
-	dest := filepath.Join(trashRootFor(rootClean), rel)
+	dest := filepath.Join(trashRootFor(a, rootClean), rel)
 	for i := 1; i <= 1000; i++ {
 		if !pathOccupied(dest) {
 			return dest, nil
@@ -84,7 +108,7 @@ func moveFileTo(src, dst string) error {
 // moveToTrash 把音乐库文件移入应用级回收站，并把回收站副本的
 // mtime 设为当前时间，使保留期从「移入回收站」的时刻开始计算。
 func moveToTrash(a *App, orig, root string) (string, error) {
-	dst, err := uniqueTrashDest(root, orig)
+	dst, err := uniqueTrashDest(a, root, orig)
 	if err != nil {
 		return "", err
 	}
@@ -118,15 +142,16 @@ func restoreFromTrash(trashPath, orig string) error {
 func trashEntryForPath(a *App, trashPath string) (root, rel string, err error) {
 	clean := filepath.Clean(trashPath)
 	for _, r := range a.currentLibraryRoots() {
-		trashRoot := trashRootFor(r)
-		if !strings.HasPrefix(clean, trashRoot+string(filepath.Separator)) {
-			continue
+		for _, trashRoot := range trashRootsFor(a, r) {
+			if !strings.HasPrefix(clean, trashRoot+string(filepath.Separator)) {
+				continue
+			}
+			r2, e := filepath.Rel(trashRoot, clean)
+			if e != nil || r2 == "." || r2 == "" || r2 == ".." || strings.HasPrefix(r2, ".."+string(filepath.Separator)) {
+				continue
+			}
+			return r, r2, nil
 		}
-		r2, e := filepath.Rel(trashRoot, clean)
-		if e != nil || r2 == "." || r2 == "" || r2 == ".." || strings.HasPrefix(r2, ".."+string(filepath.Separator)) {
-			continue
-		}
-		return r, r2, nil
 	}
 	return "", "", fmt.Errorf("不是应用回收站内的文件: %s", trashPath)
 }
@@ -158,7 +183,7 @@ func trashPreviewSong(a *App, p string) (Song, bool) {
 
 type trashEntry struct {
 	Root     string `json:"root"`
-	Path     string `json:"path"`     // 回收站中的实际路径
+	Path     string `json:"path"`      // 回收站中的实际路径
 	OrigPath string `json:"orig_path"` // 恢复后将回到原库内路径
 	Size     int64  `json:"size"`
 	MTime    int64  `json:"mtime"` // 移入回收站的时间
@@ -171,37 +196,38 @@ func listTrashFiles(a *App, limit int) ([]trashEntry, int, int64, bool) {
 	totalFiles, totalBytes := 0, int64(0)
 	truncated := false
 	for _, root := range a.currentLibraryRoots() {
-		trashRoot := trashRootFor(root)
-		_ = filepath.WalkDir(trashRoot, func(p string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil // 不存在的回收站目录直接跳过
-			}
-			if d.IsDir() || !d.Type().IsRegular() {
+		for _, trashRoot := range trashRootsFor(a, root) {
+			_ = filepath.WalkDir(trashRoot, func(p string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return nil // 不存在的回收站目录直接跳过
+				}
+				if d.IsDir() || !d.Type().IsRegular() {
+					return nil
+				}
+				info, e := d.Info()
+				if e != nil {
+					return nil
+				}
+				totalFiles++
+				totalBytes += info.Size()
+				if limit > 0 && len(entries) >= limit {
+					truncated = true
+					return fs.SkipAll
+				}
+				rel, rerr := filepath.Rel(trashRoot, p)
+				if rerr != nil {
+					return nil
+				}
+				entries = append(entries, trashEntry{
+					Root:     root,
+					Path:     p,
+					OrigPath: filepath.Join(root, rel),
+					Size:     info.Size(),
+					MTime:    info.ModTime().Unix(),
+				})
 				return nil
-			}
-			info, e := d.Info()
-			if e != nil {
-				return nil
-			}
-			totalFiles++
-			totalBytes += info.Size()
-			if limit > 0 && len(entries) >= limit {
-				truncated = true
-				return fs.SkipAll
-			}
-			rel, rerr := filepath.Rel(trashRoot, p)
-			if rerr != nil {
-				return nil
-			}
-			entries = append(entries, trashEntry{
-				Root:     root,
-				Path:     p,
-				OrigPath: filepath.Join(root, rel),
-				Size:     info.Size(),
-				MTime:    info.ModTime().Unix(),
 			})
-			return nil
-		})
+		}
 	}
 	sortTrashEntries(entries)
 	return entries, totalFiles, totalBytes, truncated
@@ -266,10 +292,12 @@ func purgeExpiredTrashFiles(a *App, cutoff int64) (int, []string) {
 	removed := 0
 	errs := []string{}
 	for _, root := range a.currentLibraryRoots() {
-		n, err := purgeTrashDir(trashRootFor(root), cutoff)
-		removed += n
-		if err != nil {
-			errs = append(errs, err.Error())
+		for _, trashRoot := range trashRootsFor(a, root) {
+			n, err := purgeTrashDir(trashRoot, cutoff)
+			removed += n
+			if err != nil {
+				errs = append(errs, err.Error())
+			}
 		}
 	}
 	return removed, errs
@@ -280,9 +308,12 @@ func removeAllTrashFiles(a *App) (int, []string) {
 	removed := 0
 	errs := []string{}
 	for _, root := range a.currentLibraryRoots() {
-		n, es := removeAllInDir(trashRootFor(root))
-		removed += n
-		errs = append(errs, es...)
+		for _, trashRoot := range trashRootsFor(a, root) {
+			n, es := removeAllInDir(trashRoot)
+			removed += n
+			errs = append(errs, es...)
+			_ = os.Remove(trashRoot)
+		}
 	}
 	return removed, errs
 }
@@ -308,6 +339,153 @@ func removeAllInDir(dir string) (int, []string) {
 		}
 	}
 	return removed, errs
+}
+
+func purgeEmptyTrashDirsForRoot(a *App, root string) {
+	for _, trashRoot := range trashRootsFor(a, root) {
+		_, _ = purgeTrashDir(trashRoot, 0)
+	}
+}
+
+// migrateLegacyTrash 把旧版位于音乐库根目录下的 .musicassistant-trash
+// 迁移到新的 DataDir 回收站目录，并同步更新操作历史中的回收站路径，
+// 保证历史撤销仍然可用。
+func migrateLegacyTrash(a *App) {
+	if a == nil {
+		return
+	}
+	for _, root := range a.currentLibraryRoots() {
+		root = filepath.Clean(root)
+		legacy := legacyTrashRootFor(root)
+		destRoot := filepath.Clean(trashRootFor(a, root))
+		if legacy == destRoot {
+			continue
+		}
+		st, err := os.Stat(legacy)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		moved := map[string]string{}
+		_ = filepath.WalkDir(legacy, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() || !d.Type().IsRegular() {
+				return nil
+			}
+			rel, relErr := filepath.Rel(legacy, p)
+			if relErr != nil {
+				return nil
+			}
+			info, infoErr := d.Info()
+			orig := filepath.Join(root, rel)
+			dst, dstErr := uniqueTrashDest(a, root, orig)
+			if dstErr != nil {
+				logApp("迁移旧回收站文件失败: %s (%v)", p, dstErr)
+				return nil
+			}
+			if mkErr := os.MkdirAll(filepath.Dir(dst), 0755); mkErr != nil {
+				logApp("迁移旧回收站目录失败: %s (%v)", dst, mkErr)
+				return nil
+			}
+			if mvErr := moveFileTo(p, dst); mvErr != nil {
+				logApp("迁移旧回收站文件失败: %s -> %s (%v)", p, dst, mvErr)
+				return nil
+			}
+			// 保持移入回收站时间，避免迁移改变保留期计算（跨设备复制时 rename 不会保留 mtime）。
+			if infoErr == nil {
+				_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+			}
+			moved[filepath.Clean(p)] = filepath.Clean(dst)
+			return nil
+		})
+		if len(moved) > 0 {
+			rewriteTrashPathsInOperations(a, moved)
+			logApp("旧回收站已迁移: %s -> %s files=%d", legacy, destRoot, len(moved))
+		}
+		removeEmptyDirs(legacy)
+	}
+}
+
+func removeEmptyDirs(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	empty := true
+	for _, e := range entries {
+		full := filepath.Join(dir, e.Name())
+		if e.IsDir() {
+			if removeEmptyDirs(full) {
+				_ = os.Remove(full)
+			} else {
+				empty = false
+			}
+		} else {
+			empty = false
+		}
+	}
+	if empty {
+		_ = os.Remove(dir)
+		return true
+	}
+	return false
+}
+
+func rewriteTrashPathsInOperations(a *App, moved map[string]string) {
+	if a == nil || a.DB == nil || len(moved) == 0 {
+		return
+	}
+	rows, err := a.DB.Query(`SELECT id, details_json FROM operations WHERE details_json LIKE ?`, "%musicassistant-trash%")
+	if err != nil {
+		return
+	}
+	type opRow struct {
+		id  int64
+		raw string
+	}
+	recs := []opRow{}
+	for rows.Next() {
+		var r opRow
+		if err := rows.Scan(&r.id, &r.raw); err == nil {
+			recs = append(recs, r)
+		}
+	}
+	rows.Close()
+	for _, r := range recs {
+		var v any
+		if json.Unmarshal([]byte(r.raw), &v) != nil {
+			continue
+		}
+		changed := false
+		replaceTrashPaths(&v, moved, &changed)
+		if !changed {
+			continue
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			continue
+		}
+		if _, err := a.DB.Exec(`UPDATE operations SET details_json=? WHERE id=?`, string(b), r.id); err != nil {
+			logApp("更新旧回收站操作历史失败: id=%d (%v)", r.id, err)
+		}
+	}
+}
+
+func replaceTrashPaths(v *any, moved map[string]string, changed *bool) {
+	switch x := (*v).(type) {
+	case map[string]any:
+		for k, val := range x {
+			replaceTrashPaths(&val, moved, changed)
+			x[k] = val
+		}
+	case []any:
+		for i := range x {
+			replaceTrashPaths(&x[i], moved, changed)
+		}
+	case string:
+		if np, ok := moved[filepath.Clean(x)]; ok {
+			*v = np
+			*changed = true
+		}
+	}
 }
 
 // purgeExpiredData 按「操作历史自动清理」设置清理过期数据：
@@ -411,16 +589,16 @@ func trashListHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	if end > matched {
 		end = matched
 	}
-		sendJson(w, 200, map[string]any{
-			"ok":            true,
-			"entries":       entries[start:end],
-			"page":          page,
-			"size":          size,
-			"matched_total": matched,
-			"total_files":   totalFiles,
-			"total_bytes":   totalBytes,
-			"total_pages":   totalPages,
-		})
+	sendJson(w, 200, map[string]any{
+		"ok":            true,
+		"entries":       entries[start:end],
+		"page":          page,
+		"size":          size,
+		"matched_total": matched,
+		"total_files":   totalFiles,
+		"total_bytes":   totalBytes,
+		"total_pages":   totalPages,
+	})
 }
 
 func trashRestoreHandler(a *App, w http.ResponseWriter, req *http.Request) {
@@ -471,7 +649,7 @@ func trashRestoreHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		ns := makeSongEntry(orig, Song{Path: orig})
 		a.persistSong(ns)
 		// 清理回收站中的空目录（cutoff=0：不删除任何文件，仅剪枝空目录）。
-		_, _ = purgeTrashDir(trashRootFor(root), 0)
+		purgeEmptyTrashDirsForRoot(a, root)
 		restored = append(restored, orig)
 		logApp("回收站文件已恢复: %s -> %s", p, orig)
 	}
@@ -509,7 +687,7 @@ func trashRestoreAllHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		ns := makeSongEntry(e.OrigPath, Song{Path: e.OrigPath})
 		a.persistSong(ns)
 		// 清理回收站中的空目录（cutoff=0：不删除任何文件，仅剪枝空目录）。
-		_, _ = purgeTrashDir(trashRootFor(e.Root), 0)
+		purgeEmptyTrashDirsForRoot(a, e.Root)
 		restored = append(restored, e.OrigPath)
 		logApp("回收站文件已恢复（全部恢复）: %s -> %s", e.Path, e.OrigPath)
 	}
@@ -517,6 +695,62 @@ func trashRestoreAllHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		a.refreshCatalog()
 	}
 	sendJson(w, 200, map[string]any{"ok": true, "restored": restored, "errors": errorsList})
+}
+
+// trashDeleteHandler 彻底删除回收站内指定文件：文件直接移除，
+// 不再可恢复（与 restore 对称；单个失败不影响其余，成功后剪枝空目录）。
+func trashDeleteHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		sendError(w, 405, "method not allowed")
+		return
+	}
+	if a == nil {
+		sendError(w, 500, "应用未初始化")
+		return
+	}
+	var body struct {
+		Paths []string `json:"paths"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<20))
+	if err := dec.Decode(&body); err != nil {
+		sendError(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(body.Paths) == 0 {
+		sendError(w, 400, "没有选择要彻底删除的文件")
+		return
+	}
+	seen := map[string]bool{}
+	removed := []string{}
+	errorsList := []map[string]any{}
+	roots := map[string]bool{}
+	for _, p := range body.Paths {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		root, _, err := trashEntryForPath(a, p)
+		if err != nil {
+			errorsList = append(errorsList, map[string]any{"path": p, "error": err.Error()})
+			continue
+		}
+		if _, err := os.Lstat(p); err != nil {
+			errorsList = append(errorsList, map[string]any{"path": p, "error": "回收站中文件不存在: " + err.Error()})
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			errorsList = append(errorsList, map[string]any{"path": p, "error": "彻底删除失败: " + err.Error()})
+			continue
+		}
+		roots[root] = true
+		removed = append(removed, p)
+		logApp("已彻底删除回收站文件: %s", p)
+	}
+	for root := range roots {
+		purgeEmptyTrashDirsForRoot(a, root)
+	}
+	sendJson(w, 200, map[string]any{"ok": true, "removed": removed, "errors": errorsList})
 }
 
 func trashEmptyHandler(a *App, w http.ResponseWriter, req *http.Request) {

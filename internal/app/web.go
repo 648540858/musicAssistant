@@ -19,35 +19,38 @@ import (
 )
 
 type App struct {
-	Roots         []string
-	DataDir       string
-	Providers     []string
-	Proxy         string
-	Overwrite     string
-	BaseURL       string
-	Index         Index
-	DB            *sql.DB
-	FFmpeg        string
-	LastScan      ScanStats
-	scanMu        sync.Mutex
-	scanRunning   bool
-	scanStats     ScanStats
-	scanErr       string
-	scanSongs     int
-	scanFiles     int
-	scanTotal     int
-	scanCurrent   string
-	scanPhase     string
-	scanCancel    bool
-	idxMu         sync.RWMutex
-	writeMu       sync.Mutex
-	delMu         sync.Mutex
-	delSeq        int64
-	delTombstones map[string]int64
-	settingsMu    sync.RWMutex
-	Settings      AppSettings
-	settingsPath  string
-	FnMusic       *FnMusicService
+	Roots                []string
+	DataDir              string
+	Providers            []string
+	Proxy                string
+	Overwrite            string
+	BaseURL              string
+	Index                Index
+	DB                   *sql.DB
+	LastScan             ScanStats
+	scanMu               sync.Mutex
+	scanRunning          bool
+	scanStats            ScanStats
+	scanErr              string
+	scanSongs            int
+	scanFiles            int
+	scanTotal            int
+	scanCurrent          string
+	scanPhase            string
+	scanCancel           bool
+	idxMu                sync.RWMutex
+	writeMu              sync.Mutex
+	delMu                sync.Mutex
+	delSeq               int64
+	delTombstones        map[string]int64
+	settingsMu           sync.RWMutex
+	Settings             AppSettings
+	settingsPath         string
+	FnMusic              *FnMusicService
+	fpBgMu               sync.Mutex
+	fpBgRunning          bool
+	fpBgDirty            bool
+	fingerprintBgEnabled bool
 }
 
 var globalApp *App
@@ -185,7 +188,7 @@ func initApp(roots []string, dataDir string, providers []string, proxy string, o
 	if strings.TrimSpace(dataDir) != "" {
 		settingsPath = path.Join(dataDir, "settings.json")
 	}
-	appSettings := AppSettings{Providers: normalizeProviderIDs(providers), ScoreWeights: defaultScoreWeights(), HistoryRetentionDays: defaultHistoryRetentionDays, DuplicatePriority: defaultDuplicatePriority}
+	appSettings := AppSettings{Providers: normalizeProviderIDs(providers), ScoreWeights: defaultScoreWeights(), HistoryRetentionDays: defaultHistoryRetentionDays, DuplicatePriority: defaultDuplicatePriority, LowQualityFilters: cloneStringSlice(defaultLowQualityFilters)}
 	if stored, err := loadStoredAppSettings(settingsPath); err == nil {
 		if stored.Providers != nil {
 			appSettings.Providers = normalizeProviderIDs(stored.Providers)
@@ -201,9 +204,6 @@ func initApp(roots []string, dataDir string, providers []string, proxy string, o
 		if stored.PreviewBitrate > 0 && validPreviewBitrate(stored.PreviewBitrate) {
 			appSettings.PreviewBitrate = stored.PreviewBitrate
 		}
-		if stored.TranscodeFormats != nil {
-			appSettings.TranscodeFormats = normalizeTranscodeFormats(*stored.TranscodeFormats)
-		}
 		if stored.HistoryRetentionDays != nil && validHistoryRetentionDays(*stored.HistoryRetentionDays) {
 			appSettings.HistoryRetentionDays = *stored.HistoryRetentionDays
 		}
@@ -212,6 +212,12 @@ func initApp(roots []string, dataDir string, providers []string, proxy string, o
 		}
 		if validDuplicatePriority(stored.DuplicatePriority) {
 			appSettings.DuplicatePriority = stored.DuplicatePriority
+		}
+		if stored.LowQualityFilters != nil {
+			appSettings.LowQualityFilters = normalizeLowQualityFilters(stored.LowQualityFilters)
+		}
+		if k, kerr := normalizeAcoustIDKey(stored.AcoustIDKey); kerr == nil {
+			appSettings.AcoustIDKey = k
 		}
 	}
 	// 音乐库目录优先级：应用内选择的音乐库目录（settings.json）优先于命令行 --root
@@ -238,7 +244,7 @@ func initApp(roots []string, dataDir string, providers []string, proxy string, o
 	if db != nil {
 		_ = dbSaveRoots(db, merged)
 	}
-	return App{
+	a := App{
 		Roots:        merged,
 		DataDir:      dataDir,
 		Providers:    providers,
@@ -251,6 +257,8 @@ func initApp(roots []string, dataDir string, providers []string, proxy string, o
 		Settings:     appSettings,
 		settingsPath: settingsPath,
 	}
+	migrateLegacyTrash(&a)
+	return a
 }
 
 func refreshIndex(a *App) error {
@@ -302,6 +310,10 @@ func (a *App) deleteSongByPath(p string) {
 func (a *App) refreshCatalog() {
 	if a.DB != nil {
 		_ = dbSyncCatalog(a.DB, time.Now().Unix())
+	}
+	lowQualityCacheClear()
+	if a.fingerprintBgEnabled {
+		startFingerprintBackground(a)
 	}
 }
 
@@ -745,6 +757,12 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		settingsHandler(a, w, req)
 	case "/api/audioSettings":
 		audioSettingsHandler(a, w, req)
+	case "/api/settings/lowquality":
+		lowQualitySettingsHandler(a, w, req)
+	case "/api/settings/acoustid":
+		acoustIDSettingsHandler(a, w, req)
+	case "/api/settings/acoustid/test":
+		acoustidTestHandler(w, req)
 	case "/api/library-root":
 		setLibraryRootHandler(a, w, req)
 	case "/api/library-dir-options":
@@ -810,7 +828,7 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 			s.Duration = dur
 			a.persistSong(s)
 		}
-		sendJson(w, 200, map[string]any{"ok": true, "song": songToMap(a, s), "tag": tagToMap(tag), "sources": dbGetFieldSources(a.DB, s.Path), "preview_bitrate": a.currentPreviewBitrate(), "preview_transcoded": a.transcodeFormatSelected(s.Path)})
+		sendJson(w, 200, map[string]any{"ok": true, "song": songToMap(a, s), "tag": tagToMap(tag), "sources": dbGetFieldSources(a.DB, s.Path), "preview_bitrate": a.currentPreviewBitrate(), "canRepair": fromIndex && canRepairPath(a, s.Path)})
 	case "/api/songs":
 		q := queryValue(req, "q")
 		artist := queryValue(req, "artist")
@@ -863,6 +881,8 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		logApp("API /api/artists artists=%d resp_bytes=%d ms=%d", len(list), n, time.Since(t0).Milliseconds())
 	case "/api/edit":
 		editHandler(a, w, req)
+	case "/api/repair":
+		repairHandler(a, w, req)
 	case "/api/delete":
 		deleteSongHandler(a, w, req)
 	case "/api/deleteBatch":
@@ -891,6 +911,12 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		candidateJobStatusHandler(a, w, req)
 	case "/api/metadata/candidatesJob/cancel":
 		candidateJobCancelHandler(a, w, req)
+	case "/api/fingerprintScrapeJob/start":
+		fpScrapeJobStartHandler(a, w, req)
+	case "/api/fingerprintScrapeJob/status":
+		fpScrapeJobStatusHandler(a, w, req)
+	case "/api/fingerprintScrapeJob/cancel":
+		fpScrapeJobCancelHandler(a, w, req)
 	case "/api/metadata/apply":
 		metadataApplyHandler(a, w, req)
 	case "/api/history":
@@ -905,6 +931,10 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		organizeApplyHandler(a, w, req)
 	case "/api/organize/progress":
 		organizeProgressHandler(a, w, req)
+	case "/api/lowquality":
+		lowQualityScanHandler(a, w, req)
+	case "/api/lowquality/detail":
+		lowQualityDetailHandler(a, w, req)
 	case "/api/duplicates":
 		duplicatesHandler(a, w, req)
 	case "/api/duplicates/detail":
@@ -913,6 +943,10 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		dupDeleteAllHandler(a, w, req)
 	case "/api/duplicates/progress":
 		dupDetectProgressHandler(a, w, req)
+	case "/api/duplicates/result":
+		dupResultHandler(a, w, req)
+	case "/api/fingerprints/status":
+		sendJson(w, 200, fingerprintBgStatusSnapshot())
 	case "/api/deleteBatch/progress":
 		deleteProgressHandler(a, w, req)
 	case "/api/settings/history":
@@ -925,6 +959,8 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		trashRestoreHandler(a, w, req)
 	case "/api/trash/restoreAll":
 		trashRestoreAllHandler(a, w, req)
+	case "/api/trash/delete":
+		trashDeleteHandler(a, w, req)
 	case "/api/trash/empty":
 		trashEmptyHandler(a, w, req)
 	case "/api/scrape":
@@ -939,6 +975,8 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		scrapeJobStatusHandler(a, w, req)
 	case "/api/scrapeJob/cancel":
 		scrapeJobCancelHandler(a, w, req)
+	case "/api/scrapeJob/repair":
+		scrapeJobRepairHandler(a, w, req)
 	case "/api/fnmusic/status":
 		fnmusicStatusHandler(a, w, req)
 	case "/api/fnmusic/config":
@@ -1255,6 +1293,7 @@ func scrapeBatchHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	fieldCounts := map[string]int{}
 	for _, s := range list {
 		r := scrapeSong(a, s, provider, apply == "1", overwrite, fields, onlyMissing && incremental, false)
+		delete(r, "_repair")
 		if r["ok"] == true {
 			okCount++
 			if r["noop"] == true {
@@ -1543,7 +1582,16 @@ func applyScrapedTag(a *App, s Song, provider string, score float64, oldTag Tag,
 	}
 	merged.Exact = false
 	if err := applyTagsFile(s.Path, merged); err != nil {
-		return map[string]any{"ok": false, "provider": provider, "error": fmt.Sprintf("%v", err)}
+		res := map[string]any{"ok": false, "provider": provider, "error": fmt.Sprintf("%v", err)}
+		if !oldTag.SupportedWrite && canRepairPath(a, s.Path) {
+			res["repair_required"] = true
+			res["_repair"] = &pendingRepair{
+				Path: s.Path, Old: oldTag, Merged: merged,
+				Changed:       append([]string{}, changed...),
+				BeforeSources: beforeSources,
+			}
+		}
+		return res
 	}
 	opID := recordMetadataOperation(a, "scrape", provider, s.Path, oldTag, merged, changed, beforeSources)
 	srcMap := map[string]string{}
@@ -1600,56 +1648,8 @@ func mergeTagUpdate(old Tag, upd Tag) (Tag, []string) {
 }
 
 func editHandler(a *App, w http.ResponseWriter, req *http.Request) {
-	var jsonFields map[string]any
-	var formFields url.Values
-	if req.Method == http.MethodPost {
-		ct := strings.ToLower(req.Header.Get("Content-Type"))
-		if strings.Contains(ct, "application/json") {
-			var m map[string]any
-			if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<20)).Decode(&m); err == nil {
-				jsonFields = m
-			}
-		} else {
-			_ = req.ParseForm()
-			formFields = req.PostForm
-		}
-	}
-	param := func(key string) string {
-		if jsonFields != nil {
-			if v, ok := jsonFields[key]; ok {
-				switch t := v.(type) {
-				case string:
-					return strings.TrimSpace(t)
-				case nil:
-					return ""
-				default:
-					return strings.TrimSpace(fmt.Sprintf("%v", t))
-				}
-			}
-		}
-		if formFields != nil {
-			if v := formFields.Get(key); v != "" {
-				return strings.TrimSpace(v)
-			}
-		}
-		return queryValue(req, key)
-	}
-	p := param("path")
-	title := param("title")
-	artist := param("artist")
-	album := param("album")
-	year := param("year")
-	track := param("track")
-	disc := param("disc")
-	lyrics := param("lyrics")
-	overwrite := param("overwrite")
-	coverUrl := param("coverUrl")
-	coverProvider := param("coverProvider")
-	coverId := param("coverId")
-	if overwrite == "" {
-		overwrite = a.Overwrite
-	}
-	s := getSong(a, p)
+	ep := parseEditParams(a, w, req)
+	s := getSong(a, ep.path)
 	if s.Path == "" {
 		sendError(w, 404, "song not found")
 		return
@@ -1660,60 +1660,10 @@ func editHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	beforeSources := dbGetFieldSources(a.DB, s.Path)
-	replaceAll := overwrite == "all" || overwrite == "replace"
-	upd := Tag{}
-	choose := func(oldVal, newVal string) string {
-		newVal = strings.TrimSpace(newVal)
-		if newVal == "" {
-			return ""
-		}
-		if replaceAll {
-			return newVal
-		}
-		if strings.TrimSpace(oldVal) != "" && !isUnknown(oldVal) {
-			return ""
-		}
-		return newVal
-	}
-	upd.Title = choose(old.Title, title)
-	upd.Artist = choose(old.Artist, normalizeArtist(artist))
-	upd.Album = choose(old.Album, album)
-	upd.Year = choose(old.Year, parseYear(year))
-	upd.Track = choose(old.Track, track)
-	upd.Disc = choose(old.Disc, disc)
-	upd.Lyrics = choose(old.Lyrics, lyrics)
-	if (coverProvider != "" || coverUrl != "") && (replaceAll || len(old.Cover) == 0) {
-		var img []byte
-		if coverProvider != "" {
-			p := providerByName(coverProvider)
-			if p.Name != "" {
-				cand := ProviderResult{Provider: coverProvider, ID: coverId, CoverURL: coverUrl}
-				b, mime, err := p.Cover(cand, a.Proxy)
-				if err != nil {
-					sendError(w, 502, "cover fetch: "+fmt.Sprintf("%v", err))
-					return
-				}
-				img = b
-				if mime != "" {
-					upd.CoverMime = mime
-				}
-			}
-		} else {
-			b, err := httpGetBytes(coverUrl, map[string]string{})
-			if err != nil {
-				sendError(w, 502, "cover fetch: "+fmt.Sprintf("%v", err))
-				return
-			}
-			img = b
-		}
-		if len(img) > 0 {
-			upd.Cover = img
-			mime := guessImageMime(img)
-			if mime == "" {
-				mime = "image/jpeg"
-			}
-			upd.CoverMime = mime
-		}
+	upd, status, err := buildEditTagUpdate(a, old, ep)
+	if err != nil {
+		sendError(w, status, err.Error())
+		return
 	}
 	merged, changed := mergeTagUpdate(old, upd)
 	if len(changed) == 0 {
@@ -1728,6 +1678,10 @@ func editHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	}
 	merged.Exact = false
 	if err := applyTagsFile(s.Path, merged); err != nil {
+		if !old.SupportedWrite && canRepairPath(a, s.Path) {
+			sendJson(w, 409, map[string]any{"ok": false, "error": fmt.Sprintf("%v", err), "repair_required": true})
+			return
+		}
 		sendError(w, 500, fmt.Sprintf("%v", err))
 		return
 	}
@@ -1846,14 +1800,15 @@ func buildTag(s Song, r ProviderResult, overwrite string) Tag {
 
 func tagToMap(t Tag) map[string]any {
 	return map[string]any{
-		"title":     t.Title,
-		"artist":    t.Artist,
-		"album":     t.Album,
-		"year":      t.Year,
-		"track":     t.Track,
-		"disc":      t.Disc,
-		"lyrics":    t.Lyrics,
-		"cover":     len(t.Cover),
-		"coverMime": t.CoverMime,
+		"title":          t.Title,
+		"artist":         t.Artist,
+		"album":          t.Album,
+		"year":           t.Year,
+		"track":          t.Track,
+		"disc":           t.Disc,
+		"lyrics":         t.Lyrics,
+		"cover":          len(t.Cover),
+		"coverMime":      t.CoverMime,
+		"supportedWrite": t.SupportedWrite,
 	}
 }

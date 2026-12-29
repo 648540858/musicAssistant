@@ -53,7 +53,7 @@ func makeSongEntry(p string, old Song) Song {
 		Duration:       dur,
 		Size:           st.Size(),
 		MTime:          int64(st.ModTime().Unix()),
-		Format:         formatName(p),
+		Format:         contentFormat(p),
 		UnknownArtist:  false,
 		Updated:        now,
 		ScrapeStatus:   old.ScrapeStatus,
@@ -117,7 +117,7 @@ func scanOne(current string, root string, exts map[string]bool, existing map[str
 		// size/mtime 未变时复用旧索引；但旧索引缺采样率且该格式支持解析时刷新，
 		// 以便回填音频质量信息（旧库升级后无需全量重扫）。
 		if old.Path != "" && old.Size == st.Size() && old.MTime == int64(st.ModTime().Unix()) &&
-			!(old.SampleRate == 0 && audioSpecSupported(formatName(p))) {
+			!audioSpecBackfillNeeded(old.SampleRate, formatName(p)) {
 			out[p] = old
 		} else {
 			out[p] = makeSongEntry(p, old)
@@ -252,7 +252,7 @@ func scanLibraryCore(roots []string, existing map[string]Song, db *sql.DB, dataD
 			old, existed := working[p]
 			// 同 scanOne：旧索引缺采样率且格式支持解析时刷新，回填质量信息。
 			if existed && old.Size == fi.Size() && old.MTime == fi.ModTime().Unix() &&
-				!(old.SampleRate == 0 && audioSpecSupported(formatName(p))) {
+				!audioSpecBackfillNeeded(old.SampleRate, formatName(p)) {
 				stats.Unchanged++
 				return nil
 			}
@@ -719,6 +719,9 @@ func startLibraryScan(a *App) error {
 		closeScanLog()
 		// 扫描完成后异步清理过期操作记录与回收站文件（保留期为 0 时跳过）。
 		purgeExpiredDataAsync(a)
+		if a.fingerprintBgEnabled {
+			startFingerprintBackground(a)
+		}
 	}()
 	return nil
 }

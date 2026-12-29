@@ -41,15 +41,21 @@ export const useSettingsStore = defineStore('settings', () => {
   const providers = ref([]) // 已勾选刮削源（原 .set-provider checked）
   const weights = ref({ title: 40, artist: 30, cover: 16, lyrics: 14 }) // 原 score_weights 默认值
   const bitrate = ref(null) // 播放码率 kbps（原 preview_bitrate）
-  const transcodeFormats = ref([]) // 转码格式（原 transcode_formats）
   const dupPriority = ref(null) // 重复保留策略（原 duplicate_priority）
+  const lowQualityFilters = ref([]) // 低质清理识别分类（low_quality_filters）
   const retentionDays = ref(null) // 自动清理保留期（原 history_retention_days）
   const libPath = ref('') // 音乐库目录（原 setLibPath，初始 library_roots[0]）
+  const acoustIDKey = ref('') // AcoustID API Key（acoustid_key）
+  const acoustIDApplyURL = ref('https://acoustid.org/login') // Key 申请页面（登录页）
 
   // ---- 各分区状态文案（原 scrape-hint span）----
   const scrapeStatus = ref('修改后自动保存')
   const audioStatus = ref('修改后自动保存')
+  const lowQualityStatus = ref('修改后自动保存')
   const histStatus = ref('修改后自动保存')
+  const acoustIDStatus = ref('修改后自动保存')
+  const acoustIDTestBusy = ref(false) // 连通性测试进行中（按钮禁用）
+  const acoustIDTestTone = ref('') // 连通性测试结果配色：'ok' / 'err' / ''
   const fnStatusMsg = ref('') // 飞牛登录状态文案（原 setFnStatus）
   const libStatusMsg = ref('')
   const libStatusClass = ref('scrape-hint')
@@ -61,9 +67,12 @@ export const useSettingsStore = defineStore('settings', () => {
   // ---- 选项常量（原 renderSettingsModal 兜底值照抄）----
   const availableProviders = computed(() => (settings.value && settings.value.available_providers) || [])
   const bitrateOptions = computed(() => (settings.value && settings.value.preview_bitrate_options && settings.value.preview_bitrate_options.length) ? settings.value.preview_bitrate_options : [64, 96, 128, 192])
-  const transcodeFormatOptions = computed(() => (settings.value && settings.value.transcode_format_options && settings.value.transcode_format_options.length) ? settings.value.transcode_format_options : ['mp3', 'flac', 'ogg', 'm4a', 'wav', 'dsf', 'dff', 'ape', 'wma', 'aiff'])
   const dupPriorityOptions = computed(() => (settings.value && settings.value.duplicate_priority_options && settings.value.duplicate_priority_options.length) ? settings.value.duplicate_priority_options : ['quality', 'size', 'metadata'])
   const dupPriorityLabels = computed(() => (settings.value && settings.value.duplicate_priority_labels) || { quality: '音质优先', size: '大小优先', metadata: '元数据优先' })
+  const lowQualityOptions = computed(() => (settings.value && settings.value.low_quality_filter_options) || [])
+  const lowQualityDefaults = computed(() => (settings.value && settings.value.low_quality_defaults) || [])
+  const lowQualityQualityOptions = computed(() => lowQualityOptions.value.filter((o) => o.group !== 'version'))
+  const lowQualityVersionOptions = computed(() => lowQualityOptions.value.filter((o) => o.group === 'version'))
   const retentionOptions = computed(() => (settings.value && settings.value.history_retention_options && settings.value.history_retention_options.length) ? settings.value.history_retention_options : [0, 7, 15, 30, 90])
   const weightSum = computed(() => {
     const w = weights.value
@@ -87,9 +96,14 @@ export const useSettingsStore = defineStore('settings', () => {
       lyrics: w.lyrics != null ? Number(w.lyrics) : 14,
     }
     bitrate.value = src.preview_bitrate > 0 ? Number(src.preview_bitrate) : 96
-    transcodeFormats.value = (src.transcode_formats || []).slice()
     dupPriority.value = src.duplicate_priority || 'quality'
+    lowQualityFilters.value = Array.isArray(src.low_quality_filters)
+      ? src.low_quality_filters.slice()
+      : ((src.low_quality_defaults && src.low_quality_defaults.length) ? src.low_quality_defaults.slice() : [])
     retentionDays.value = src.history_retention_days != null ? Number(src.history_retention_days) : 30
+    acoustIDKey.value = src.acoustid_key ? String(src.acoustid_key) : ''
+    if (src.acoustid_apply_url) acoustIDApplyURL.value = String(src.acoustid_apply_url)
+    acoustIDStatus.value = acoustIDKey.value ? '已配置：指纹在线匹配已开启' : '未配置：仅使用库内指纹匹配'
     libPath.value = (src.library_roots && src.library_roots.length) ? String(src.library_roots[0]) : ''
     libLastApplied = libPath.value // 原 bindSetLibrary 的 lastApplied = 当前输入框值
     fnStatusMsg.value = (fnConfig.value && fnConfig.value.logged_in ? '状态：已登录' : '状态：未登录 / 未配置') + ((fnConfig.value && fnConfig.value.error) ? (' · ' + String(fnConfig.value.error)) : '')
@@ -127,6 +141,17 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   function retry() { open() }
+
+  // 仅供其它页面读取设置选项（如低质清理页）而不打开设置弹窗。
+  async function ensureLoaded() {
+    if (settings.value) return
+    const [s, fn] = await Promise.all([
+      api('/api/settings').then(json),
+      api('/api/fnmusic/config').then(json),
+    ])
+    applySettingsResponse(s, fn)
+    activeTab.value = 'lib'
+  }
 
   // ---- 刮削自动保存（原 bindScrapeAutoSave js:3362-3406，600ms 防抖）----
   let scrapeTimer = null
@@ -170,7 +195,7 @@ export const useSettingsStore = defineStore('settings', () => {
     audioSaving = true
     audioStatus.value = '正在保存...'
     try {
-      await json(await api('/api/audioSettings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preview_bitrate: Number(bitrate.value), transcode_formats: transcodeFormats.value.slice(), duplicate_priority: dupPriority.value }) }))
+      await json(await api('/api/audioSettings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preview_bitrate: Number(bitrate.value), duplicate_priority: dupPriority.value }) }))
       audioSaving = false
       audioStatus.value = '已保存'
       // 原 playerData.previewBitrate=sel：同步播放器码率提示
@@ -182,6 +207,35 @@ export const useSettingsStore = defineStore('settings', () => {
       const msg = String((e && e.message) || e)
       audioStatus.value = '保存失败: ' + msg
       showToast('保存播放设置失败: ' + msg)
+    }
+  }
+
+  // ---- 低质音频识别选项自动保存（600ms 防抖）----
+  let lowQualityTimer = null
+  let lowQualitySaving = false
+  function scheduleLowQualitySave() {
+    if (lowQualityTimer) clearTimeout(lowQualityTimer)
+    lowQualityTimer = setTimeout(() => { lowQualityTimer = null; doSaveLowQuality() }, 600)
+  }
+  async function doSaveLowQuality() {
+    if (lowQualitySaving) { scheduleLowQualitySave(); return }
+    lowQualitySaving = true
+    lowQualityStatus.value = '正在保存...'
+    try {
+      const r = await api('/api/settings/lowquality', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filters: lowQualityFilters.value.slice() }),
+      }).then((resp) => json(resp))
+      lowQualitySaving = false
+      lowQualityStatus.value = '已保存'
+      if (Array.isArray(r.filters)) lowQualityFilters.value = r.filters.slice()
+      showToast('低质音频识别选项已保存')
+    } catch (e) {
+      lowQualitySaving = false
+      const msg = String((e && e.message) || e)
+      lowQualityStatus.value = '保存失败: ' + msg
+      showToast('保存低质识别选项失败: ' + msg)
     }
   }
 
@@ -207,6 +261,63 @@ export const useSettingsStore = defineStore('settings', () => {
       const msg = String((e && e.message) || e)
       histStatus.value = '保存失败: ' + msg
       showToast('保存清理设置失败: ' + msg)
+    }
+  }
+
+  // ---- AcoustID Key 自动保存（600ms 防抖；留空表示仅使用库内指纹匹配）----
+  let acoustIDTimer = null
+  let acoustIDSaving = false
+  function scheduleAcoustIDSave() {
+    if (acoustIDTimer) clearTimeout(acoustIDTimer)
+    acoustIDTimer = setTimeout(() => { acoustIDTimer = null; doSaveAcoustID() }, 600)
+  }
+  async function doSaveAcoustID() {
+    if (acoustIDSaving) { scheduleAcoustIDSave(); return }
+    acoustIDSaving = true
+    acoustIDStatus.value = '正在保存...'
+    try {
+      const r = await json(await api('/api/settings/acoustid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ acoustid_key: String(acoustIDKey.value || '').trim() }),
+      }))
+      acoustIDSaving = false
+      acoustIDKey.value = r.acoustid_key ? String(r.acoustid_key) : ''
+      if (r.acoustid_apply_url) acoustIDApplyURL.value = String(r.acoustid_apply_url)
+      acoustIDStatus.value = acoustIDKey.value ? '已保存：指纹在线匹配已开启' : '已保存：仅使用库内指纹匹配'
+      showToast(acoustIDKey.value ? 'AcoustID Key 已保存，指纹在线匹配已开启' : 'AcoustID Key 已清空，仅使用库内指纹匹配')
+    } catch (e) {
+      acoustIDSaving = false
+      const msg = String((e && e.message) || e)
+      acoustIDStatus.value = '保存失败: ' + msg
+      showToast('保存 AcoustID 设置失败: ' + msg)
+    }
+  }
+  function openAcoustIDApply() {
+    window.open(acoustIDApplyURL.value, '_blank', 'noopener,noreferrer')
+  }
+
+  // ---- AcoustID 服务连通性测试（「测试连接」按钮）----
+  async function testAcoustIDConnectivity() {
+    if (acoustIDTestBusy.value) return
+    acoustIDTestBusy.value = true
+    acoustIDTestTone.value = ''
+    acoustIDStatus.value = '正在测试 AcoustID 服务连通性...'
+    try {
+      const r = await json(await api('/api/settings/acoustid/test', { method: 'POST' }))
+      if (r.reachable) {
+        acoustIDStatus.value = '连通性测试通过：服务可达，延迟 ' + (Math.round((r.latency_ms || 0) / 100) / 10) + ' 秒'
+        acoustIDTestTone.value = 'ok'
+      } else {
+        acoustIDStatus.value = '连通性测试失败：' + (r.message || '未知错误')
+        acoustIDTestTone.value = 'err'
+      }
+    } catch (e) {
+      const msg = String((e && e.message) || e)
+      acoustIDStatus.value = '连通性测试失败：' + msg
+      acoustIDTestTone.value = 'err'
+    } finally {
+      acoustIDTestBusy.value = false
     }
   }
 
@@ -391,13 +502,16 @@ export const useSettingsStore = defineStore('settings', () => {
 
   return {
     settingsOpen, settingsLoading, settingsError, settings, fnConfig, activeTab,
-    providers, weights, bitrate, transcodeFormats, dupPriority, retentionDays, libPath,
-    scrapeStatus, audioStatus, histStatus, fnStatusMsg, libStatusMsg, libStatusClass,
+    providers, weights, bitrate, dupPriority, lowQualityFilters, retentionDays, libPath,
+    acoustIDKey, acoustIDApplyURL, acoustIDStatus, acoustIDTestBusy, acoustIDTestTone,
+    scrapeStatus, audioStatus, lowQualityStatus, histStatus, fnStatusMsg, libStatusMsg, libStatusClass,
     fnLoggingIn, libApplying, permChecking, browseBusy, fnUser, fnPass,
-    availableProviders, bitrateOptions, transcodeFormatOptions, dupPriorityOptions, dupPriorityLabels,
+    availableProviders, bitrateOptions, dupPriorityOptions, dupPriorityLabels,
+    lowQualityOptions, lowQualityDefaults, lowQualityQualityOptions, lowQualityVersionOptions,
     retentionOptions, weightSum, dupPriorityDesc, RETENTION_LABELS,
-    open, close, retry,
-    scheduleScrapeSave, scheduleAudioSave, scheduleHistSave,
+    open, close, retry, ensureLoaded,
+    scheduleScrapeSave, scheduleAudioSave, scheduleLowQualitySave, scheduleHistSave,
+    scheduleAcoustIDSave, openAcoustIDApply, testAcoustIDConnectivity,
     fnLogin, scheduleLibApply, flushLibApply, browseLibrary, checkPerm,
     getTrimSDK,
   }

@@ -235,7 +235,7 @@
 | `/api/cover/upload` | POST | `path` query + multipart（字段 `file` 或 `cover`）或原始图片 body；≤12MB；仅 JPG/PNG/GIF/WEBP/BMP | `{ok,operation_id,updated_fields:["cover"],song}` | `coverUploadHandler` cover.go:142 | `uploadCover` js:5916 |
 | `/api/cover/candidate` | GET | `provider,id,url` | 候选封面图片（`Cache-Control: public,max-age=3600`） | `candidateCoverGetHandler` cover.go:233 | 刮削候选 `<img>` |
 | `/api/coverPreview` | GET | `provider,id,cover_url` | 同上（内存缓存 200 条/1h） | `coverPreviewHandler` cover.go:283 | 候选预览 `<img>` |
-| `/api/audio` | GET | `path` | 音频流；勾选转码格式时经 ffmpeg 转码 mp3 缓存（`audioCacheDir`，等待最多 8s 获得 Content-Length 以便 seek；超时后流式跟随 part 文件）；无 ffmpeg 501；回收站文件允许试听 | `audioStreamHandler` audio.go:395 | `sharedAudio.src`（`openPlayer`/`switchPlayerSong`/队列播放） |
+| `/api/audio` | GET | `path` | 音频流；勾选转码格式时经内置 go-astiav 转码为 OGG/Opus 缓存（`audioCacheDir`，等待最多 8s 获得 Content-Length 以便 seek；超时后流式跟随 part 文件，`Accept-Ranges: none`）；!cgo 构建 501；回收站文件允许试听 | `audioStreamHandler` audio.go:395 | `sharedAudio.src`（`openPlayer`/`switchPlayerSong`/队列播放） |
 | `/api/download` | GET | `path` | 原始文件下载（`http.ServeContent` 支持 Range；`filename*` UTF-8 文件名） | `audioDownloadHandler` audio.go:339 | 卡片下载按钮 `window.location.href` |
 | `/api/audioError` | GET | `path` | `{error: <缓存的播放错误文本或空>}` | serveApp:814 → `getAudioError` audio.go:105 | `recoverPlayerAudio` js:5630、js:5908 |
 | `/api/fnmusic/cover` | GET | `coverId,size(默认160)` | 飞牛封面图片（max-age=300） | `fnmusicCoverHandler` fnmusic_handlers.go:528 | `fnCoverUrl` js:2647 |
@@ -603,8 +603,8 @@ button .iconfont{font-size:15px}
 - 应用可挂载在任意路径（如 `/musicassistant/`），所有 API 调用都是 `base + '/api/...'`。
 - **Vite 迁移**：dev server 需配置 `server.proxy`（把 `/api` 代理到 Go 后端）或构建时用 `import.meta.env.BASE_URL`；生产产物仍由 Go 服务，`base` 逻辑可保留（用 `window.location.pathname` 计算）或改为 `import.meta.env.BASE_URL`。
 
-### 7.2 ffmpeg 转码 + 音频流（高）
-- `/api/audio`（audio.go:395 `audioStreamHandler`）：非可直放格式（如 FLAC 部分场景）经 ffmpeg 转码；转码需等待最多 8s 拿到 `Content-Length` 才能拖动进度条（前端 `playerLoading`/`audioRecoveryAttempts` js:4189/4190 配合）。
+### 7.2 内置转码（go-astiav）+ 音频流（高）
+- `/api/audio`（audio.go:395 `audioStreamHandler`）：非可直放格式（如 FLAC 部分场景）经内置 go-astiav 转码为 OGG/Opus（无外部 ffmpeg CLI 回退）；转码需等待最多 8s 拿到 `Content-Length` 才能拖动进度条（前端 `playerLoading`/`audioRecoveryAttempts` js:4189/4190 配合）。
 - `/api/audioError`（js:5630/5908 轮询）：播放器报错时查询后端错误原因。
 - `/api/download` 与 `/api/audio` 均经 `http.ServeContent` 支持 **HTTP Range**——Vue 的 `<audio>` 元素天然支持，无需改动，但 dev proxy 需透传 Range 头。
 

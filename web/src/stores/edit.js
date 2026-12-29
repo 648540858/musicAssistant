@@ -8,12 +8,12 @@ import { defineStore } from 'pinia'
 import { reactive, ref, computed } from 'vue'
 import { api, json, base } from '../api/client.js'
 import { setStatus, showToast } from '../composables/useToast.js'
-import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { appConfirm, appAlert, appDialogChecked } from '../composables/useDialog.js'
 import { useSongsStore } from './songs.js'
 import { usePlayerStore } from './player.js'
 import { useFnMusicStore } from './fnmusic.js'
 import { useScrapeStore } from './scrape.js'
-import { fmtBytes, fmtEditDate } from '../utils/format.js'
+import { fmtBytes, fmtEditDate, fileTitleFromPath } from '../utils/format.js'
 
 // 表单字段（照抄 names 数组 js:4275/4452）
 export const EDIT_NAMES = ['title', 'artist', 'album', 'year', 'track', 'disc', 'lyrics', 'coverUrl']
@@ -64,6 +64,8 @@ export const useEditStore = defineStore('edit', () => {
   const saveBusy = ref(false) // saveEditBtn.disabled（原「保存中...」）
   const deleteBusy = ref(false) // deleteSongBtn loading
   const saveHint = ref('') // saveEditHint 文案
+  const canRepair = ref(false) // 当前文件可重新封装修复（容器无法写入标签）
+  const repairBusy = ref(false) // 修复并保存进行中
   const scrapeHint = ref('点击刮削补充，在弹出的刮削结果中选择候选') // scrapeHint span
 
   // ---- 歌单选择视图（原 openFnPlaylistPicker js:3496）----
@@ -116,7 +118,7 @@ export const useEditStore = defineStore('edit', () => {
   function fallbackOf(key) {
     const s = song.value || {}
     const t = tag.value || {}
-    if (key === 'title') return t.title || s.title
+    if (key === 'title') return t.title || s.title || fileTitleFromPath(path.value)
     if (key === 'album') return t.album || s.album
     if (key === 'artist') return t.artist || (s.unknownArtist ? '' : s.artist)
     if (key === 'year') return t.year || s.year
@@ -169,6 +171,8 @@ export const useEditStore = defineStore('edit', () => {
     sources.value = cached.sources || {}
     loading.value = true
     saveHint.value = ''
+    canRepair.value = false
+    repairBusy.value = false
     scrapeHint.value = '点击刮削补充，在弹出的刮削结果中选择候选'
     coverInputKey.value++ // 重挂封面 file input（原 input.value=''）
     recomputeFields() // 加载态：字段取 song 回退值
@@ -180,6 +184,7 @@ export const useEditStore = defineStore('edit', () => {
       tag.value = j.tag || {}
       sources.value = j.sources || {}
       loading.value = false
+      canRepair.value = !!(j.canRepair && j.tag && j.tag.supportedWrite === false)
       recomputeFields() // 照抄 renderEditModal(p,s,tag,false) 重建表单
     }).catch((e) => {
       const msg = String((e && e.message) || e)
@@ -200,7 +205,7 @@ export const useEditStore = defineStore('edit', () => {
     const s = song.value || {}
     const t = tag.value || {}
     const tv = (k) => ((t[k] !== undefined && t[k] !== '') ? String(t[k]) : '')
-    if (field === 'title') return tv('title') || String(s.title || '')
+    if (field === 'title') return tv('title') || String(s.title || '') || fileTitleFromPath(path.value)
     if (field === 'artist') return tv('artist') || (s.unknownArtist ? '' : String(s.artist || ''))
     if (field === 'album') return tv('album') || String(s.album || '')
     if (field === 'year') return tv('year') || String(s.year || '')
@@ -255,12 +260,10 @@ export const useEditStore = defineStore('edit', () => {
     }
   }
 
-  // ---- saveEditedSong（照抄 js:4452）----
-  async function saveEdit() {
-    const p = path.value
-    if (!p) return
+  // ---- 表单 -> URLSearchParams（编辑保存与修复保存共用）----
+  function buildEditForm() {
     const form = new URLSearchParams()
-    form.append('path', p)
+    form.append('path', path.value)
     for (const n of EDIT_NAMES) {
       const v = String(fields[n] || '')
       if (v !== '') form.append(n, v)
@@ -272,7 +275,31 @@ export const useEditStore = defineStore('edit', () => {
       form.append('coverId', cand.id || '')
       form.append('coverUrl', cand.cover_url || '')
     }
-    saveBusy.value = true // 原 btn.disabled=true + 「保存中...」
+    return form
+  }
+
+  function applyEditSavedSong(j, repaired) {
+    if (j.song) {
+      songsStore.updateSong(j.song) // updateCardFromSong
+      song.value = j.song
+      const t = Object.assign({}, tag.value || {})
+      // 照抄：for k<names.length-1（7 个字段，不含 coverUrl）取表单值
+      for (let k = 0; k < EDIT_NAMES.length - 1; k++) t[EDIT_NAMES[k]] = String(fields[EDIT_NAMES[k]] || '')
+      if (repaired) t.supportedWrite = true
+      tag.value = t
+      coverBust.value = Date.now()
+      fields.coverUrl = ''
+    }
+    // 修复会改变容器与歌曲信息，重新拉取列表确保卡片（及当前筛选结果）同步刷新
+    if (repaired) songsStore.reload()
+  }
+
+  // ---- saveEditedSong（照抄 js:4452）----
+  async function saveEdit() {
+    const p = path.value
+    if (!p || saveBusy.value || repairBusy.value) return
+    const form = buildEditForm()
+    saveBusy.value = true
     saveHint.value = ''
     setStatus('保存中...')
     try {
@@ -286,25 +313,76 @@ export const useEditStore = defineStore('edit', () => {
       saveHint.value = j.noop ? '没有变化' : '保存成功'
       editDraft.value = null
       editCoverFromCandidate.value = null
-      if (j.song) {
-        songsStore.updateSong(j.song) // updateCardFromSong
-        song.value = j.song
-        const t = Object.assign({}, tag.value || {})
-        // 照抄：for k<names.length-1（7 个字段，不含 coverUrl）取表单值
-        for (let k = 0; k < EDIT_NAMES.length - 1; k++) t[EDIT_NAMES[k]] = String(fields[EDIT_NAMES[k]] || '')
-        tag.value = t
-        coverBust.value = Date.now() // 原 ed_coverBox 重建（hasCover 判断由 coverImgSrc 计算属性承担）
-        fields.coverUrl = '' // 原 cu.value=''
-      }
-      closeEdit() // 原 closeModal()
+      applyEditSavedSong(j, false)
+      closeEdit()
       showToast(j.noop ? '没有变化' : '保存成功')
     } catch (e) {
-      saveHint.value = '保存失败'
       const msg = String((e && e.message) || e)
+      if (e && e.repairRequired) {
+        const ok = await appConfirm(
+          '保存失败: ' + msg + '\n\n该文件容器无法写入标签，但音频可以解码。是否重新封装为 FLAC 并写入当前信息？\n原文件会备份到回收站，文件较大时可能需要较长时间。',
+          { title: '修复文件并保存', okText: '修复并保存', cancelText: '取消' }
+        )
+        if (ok) {
+          await performRepair(form)
+          return
+        }
+        saveHint.value = '保存失败（未修复）'
+        setStatus('已取消修复，原文件未改动')
+        return
+      }
+      saveHint.value = '保存失败'
       setStatus('保存失败: ' + msg)
       appAlert('保存失败: ' + msg)
     } finally {
-      saveBusy.value = false // 原 btn.disabled=false + 恢复「保存」文案
+      saveBusy.value = false
+    }
+  }
+
+  async function performRepair(form) {
+    repairBusy.value = true
+    saveHint.value = '正在重新封装为 FLAC...'
+    setStatus('修复中...')
+    try {
+      const r = await api('/api/repair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: form.toString(),
+      })
+      const j = await json(r)
+      saveHint.value = '修复成功'
+      editDraft.value = null
+      editCoverFromCandidate.value = null
+      canRepair.value = false
+      applyEditSavedSong(j, true)
+      closeEdit()
+      showToast('修复并保存成功')
+      setStatus('修复并保存完成')
+    } catch (e) {
+      const msg = String((e && e.message) || e)
+      saveHint.value = '修复失败'
+      setStatus('修复失败: ' + msg)
+      appAlert('修复失败: ' + msg)
+    } finally {
+      repairBusy.value = false
+    }
+  }
+
+  // 单独“修复文件”按钮入口：使用当前表单字段确认后重新封装并写入
+  async function repairFile() {
+    const p = path.value
+    if (!p || repairBusy.value || saveBusy.value) return
+    const ok = await appConfirm(
+      '是否将该文件重新封装为合法 FLAC 并写入当前信息？\n原文件会备份到回收站，文件较大时可能需要较长时间。',
+      { title: '修复文件', okText: '修复并保存', cancelText: '取消' }
+    )
+    if (!ok) return
+    const form = buildEditForm()
+    saveBusy.value = true
+    try {
+      await performRepair(form)
+    } finally {
+      saveBusy.value = false
     }
   }
 
@@ -417,6 +495,7 @@ export const useEditStore = defineStore('edit', () => {
       song.value = s
       tag.value = j.tag || {}
       sources.value = j.sources || {}
+      canRepair.value = !!(j.canRepair && j.tag && j.tag.supportedWrite === false)
       if (open.value && path.value === p) {
         loading.value = false
         lyricsLoadError.value = ''
@@ -431,17 +510,18 @@ export const useEditStore = defineStore('edit', () => {
     const p = path.value
     const cached = songsStore.getCachedSong(p)
     const name = cached ? (cached.title || p) : p
-    const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', { title: '移入回收站', okText: '移入回收站' })
+    const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', { title: '删除文件', okText: '移入回收站', extraText: '彻底删除', extraDanger: true })
     if (!ok) return
+    const permanent = appDialogChecked()
     const focusPath = songsStore.pickSelectionBeforeDelete([p])
     deleteBusy.value = true
-    setStatus('正在移入回收站...')
+    setStatus(permanent ? '正在彻底删除...' : '正在移入回收站...')
     try {
-      const r = await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' })
+      const r = await api('/api/delete?path=' + encodeURIComponent(p) + (permanent ? '&permanent=1' : ''), { method: 'POST' })
       await json(r)
       closeEdit() // 原 closeModal()
       songsStore.removeSongs([p]) // applyDeletedPaths
-      setStatus('已移入回收站: ' + p)
+      setStatus((permanent ? '已彻底删除: ' : '已移入回收站: ') + p)
       if (focusPath) songsStore.selectSong(focusPath, true)
       else songsStore.selectSong('', false)
     } catch (e) {
@@ -550,10 +630,10 @@ export const useEditStore = defineStore('edit', () => {
   return {
     open, view, path, song, tag, sources, loading, lyricsLoadError,
     fields, editScrape, editChosen, editCoverFromCandidate, editDraft,
-    coverBust, coverInputKey, coverUploading, saveBusy, saveHint, scrapeHint,
+    coverBust, coverInputKey, coverUploading, saveBusy, saveHint, scrapeHint, canRepair, repairBusy,
     pickerLoading, pickerError, pickerPath, pickerName, pickerCreating, pickerAddingGuid, pickerPlaylists,
     coverPreviewUrl, coverImgSrc, lyricsLabel, lyricsPlaceholder, favActive, infoRows, deleteBusy,
-    openEdit, saveDraft, fieldBaseline, resetField, uploadCover, saveEdit,
+    openEdit, saveDraft, fieldBaseline, resetField, uploadCover, saveEdit, repairFile,
     selectEditCandidate, applyCandidateFieldsToEdit, scrapeIntoEdit, playPreview,
     backToEdit, refreshAfterPlayerScrape, deleteSong, fnToggleFavorite,
     openPlaylistPicker, openPlaylistPickerFor, closePicker, pickerCreateAndAdd, pickerAddTo,

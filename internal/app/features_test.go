@@ -2,14 +2,18 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"musicassistant/internal/fingerprint"
 )
 
 func testFLAC(title, artist, album, track string) []byte {
@@ -50,8 +54,54 @@ func testMP3(title, artist, album string) []byte {
 	return append(tag, []byte{0xFF, 0xFB, 0x90, 0x64, 1, 2, 3, 4}...)
 }
 
+// installTestFingerprintCompute 让合成测试文件无需真实解码即可得到确定性指纹：
+// 同歌手 + 同基础歌名视为同一录音，不同 (歌手, 歌名) 生成低相似度随机指纹。
+func installTestFingerprintCompute(t *testing.T) {
+	t.Helper()
+	prev := dupFingerprintCompute
+	prevAvail := dupFingerprintIsAvailable
+	dupFingerprintIsAvailable = func() bool { return true }
+	dupFingerprintCompute = func(path string) (fingerprint.Fingerprint, error) {
+		title, artist := "", ""
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fingerprint.Fingerprint{}, err
+		}
+		var tag Tag
+		if len(data) >= 4 && string(data[:4]) == "fLaC" {
+			tag, _, _ = readFLAC(path)
+		} else {
+			tag, _, _ = readMP3(path)
+		}
+		title, artist = tag.Title, tag.Artist
+		if title == "" && artist == "" {
+			// 无标签时按文件内容聚类，避免不同空标签文件被误判为同一录音。
+			h := sha256.Sum256(data)
+			raw := make([]uint32, 64)
+			for i := range raw {
+				raw[i] = binary.LittleEndian.Uint32(h[:4])
+			}
+			return fingerprint.Fingerprint{Algorithm: fingerprint.AlgorithmDefault, Frames: len(raw), Raw: raw, Duration: 10}, nil
+		}
+		base := dupParseVersion(title, "").BaseTitle
+		seed := normKey(artist) + "|" + normKey(base)
+		raw := make([]uint32, 64)
+		for i := range raw {
+			h := sha256.Sum256([]byte(fmt.Sprintf("%s|%d", seed, i)))
+			raw[i] = binary.LittleEndian.Uint32(h[:4])
+		}
+		return fingerprint.Fingerprint{Algorithm: fingerprint.AlgorithmDefault, Frames: len(raw), Raw: raw, Duration: 10}, nil
+	}
+	t.Cleanup(func() {
+		dupFingerprintCompute = prev
+		dupFingerprintIsAvailable = prevAvail
+		dupCacheClear()
+	})
+}
+
 func setupTestApp(t *testing.T, files map[string][]byte) (*App, string) {
 	t.Helper()
+	installTestFingerprintCompute(t)
 	root := t.TempDir()
 	for rel, data := range files {
 		p := filepath.Join(root, rel)
@@ -822,5 +872,54 @@ func TestFLACPictureBlockRoundtrip(t *testing.T) {
 	}
 	if beUint32(block[0:4]) != 3 {
 		t.Fatalf("picture type not front cover: % x", block[:8])
+	}
+}
+
+func TestMislabeledMP3AsFLACReadWriteMetadata(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "晚安·吾爱.flac")
+	orig := testMP3("原歌名", "原歌手", "原专辑")
+	if err := os.WriteFile(p, orig, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := contentFormat(p); got != "mp3" {
+		t.Fatalf("contentFormat=%q, want mp3", got)
+	}
+	tag, _, err := readSongFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.Title != "原歌名" || tag.Artist != "原歌手" || tag.Album != "原专辑" {
+		t.Fatalf("readSongFile=%+v", tag)
+	}
+	if !tag.SupportedWrite {
+		t.Fatal("mislabeled MP3 should report SupportedWrite=true")
+	}
+	upd := tag
+	upd.Title = "晚安·吾爱"
+	upd.Artist = "测试歌手"
+	upd.Album = "测试专辑"
+	upd.Year = "2024"
+	upd.Lyrics = "[00:00.00]测试歌词"
+	if err := applyTagsFile(p, upd); err != nil {
+		t.Fatalf("applyTagsFile: %v", err)
+	}
+	after, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasSuffix(after, []byte{0xFF, 0xFB, 0x90, 0x64, 1, 2, 3, 4}) {
+		t.Error("MP3 audio payload lost after writing metadata")
+	}
+	if len(after) >= 4 && string(after[:4]) == "fLaC" {
+		t.Error("mislabeled MP3 was rewritten as FLAC")
+	}
+	got, _, err := readSongFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "晚安·吾爱" || got.Artist != "测试歌手" || got.Album != "测试专辑" ||
+		got.Year != "2024" || got.Lyrics != "[00:00.00]测试歌词" {
+		t.Fatalf("after write=%+v", got)
 	}
 }

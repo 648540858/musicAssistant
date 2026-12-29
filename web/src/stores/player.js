@@ -1,5 +1,6 @@
 // 播放器 store（原 internal/app/web.go js:4178-4193/5041-5890 播放器域移植）。
-// 全局唯一 <audio id="sharedAudio">（原 sharedAudio js:4193）由 App.vue 提供，init() 绑定事件。
+// 播放路径：audio/engine.js 的 MAOP 引擎（WebCodecs Opus 解码 + Web Audio 输出），
+// 不再使用 <audio> 元素。seek = 按 start 毫秒参数重新开流（后端按时长定位）。
 // 状态对照：open=playerOpen、minimized=playerMinimized、data=playerData、seq=playerSeq、
 // lyrics=playerLyrics、lyricActive=playerLyricActive、manualScrollTs=playerLyricManualScrollTs、
 // seeking=playerSeeking、loading=playerLoading、tab=playerTab、currentAudioPath、
@@ -10,11 +11,13 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { api, json, base } from '../api/client.js'
 import { setStatus, showToast } from '../composables/useToast.js'
-import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { appConfirm, appAlert, appDialogChecked } from '../composables/useDialog.js'
 import { parseLyricsForView, shiftLyricsTimestamps, fmtAudioTime, fmtBytes } from '../utils/format.js'
 import { useSongsStore } from './songs.js'
+import { MaopEngine } from '../audio/engine.js'
+import { createPlaybackLock } from '../audio/playbackLock.js'
 
-const PLAYER_LYRIC_MANUAL_SCROLL_MS = 15000 // 原 js:4187
+const PLAYER_LYRIC_MANUAL_SCROLL_MS = 1000 // 手动滚动停止 1s 后恢复歌词自动跟随
 const LYRIC_OFFSET_KEY = 'ma_player_lyric_offsets_v1' // 原 js:5480
 
 // 跨域钩子注册表（null=域未移植，相关按钮不渲染）
@@ -28,7 +31,7 @@ export const usePlayerStore = defineStore('player', () => {
   const open = ref(false) // playerOpen
   const minimized = ref(false) // playerMinimized
   const isPlayerMode = ref(false) // isPlayerMode（js:4178）
-  const data = ref(null) // playerData：{path,song,tag,sources,coverSrc,hasCoverOverride,fromEdit,saveCover,lyricOffset,previewBitrate,previewTranscoded,scrapeCandidate,lyricsOnlyScrape,coverOnlyScrape,baseTag,baseSong,...}
+  const data = ref(null) // playerData：{path,song,tag,sources,coverSrc,hasCoverOverride,fromEdit,saveCover,lyricOffset,previewBitrate,scrapeCandidate,lyricsOnlyScrape,coverOnlyScrape,baseTag,baseSong,...}
   const seq = ref(0) // playerSeq（防陈旧响应）
   const lyrics = ref([]) // playerLyrics（parseLyricsForView 结果）
   const lyricActive = ref(-1) // playerLyricActive
@@ -38,12 +41,12 @@ export const usePlayerStore = defineStore('player', () => {
   const loading = ref(false) // playerLoading
   const openingPath = ref('') // 正在打开/切换的歌曲 path（播放按钮 loading 用）
   const tab = ref('lyrics') // playerTab 'lyrics'|'tags'
-  const curTime = ref(0) // sharedAudio.currentTime 快照（timeupdate 更新）
-  const duration = ref(0) // sharedAudio.duration 快照
+  const curTime = ref(0) // 引擎播放位置快照（100ms tick 更新）
+  const duration = ref(0) // 曲目时长快照（来自歌曲元数据）
   const currentAudioPath = ref('') // js:5595
   const queue = ref([]) // playQueue（js:5206）
   const playlistOpen = ref(false) // playlistOpen
-  const volume = ref(1) // sharedAudio.volume
+  const volume = ref(1) // 引擎输出增益
   const hint = ref('') // playerHint 文案
   const errorText = ref('') // 播放错误文案（renderPlayerStateView 错误态）
   const loadingText = ref('') // 加载态文案（renderPlayerStateView 加载态）
@@ -53,11 +56,19 @@ export const usePlayerStore = defineStore('player', () => {
   const deleteBusy = ref(false) // 当前歌曲删除中
 
   // ---- 非响应式内部 ----
-  let audio = null
+  let engine = null
+  let playbackLock = null
+  let opusChecked = false // WebCodecs opus 解码支持已检测（首次播放前异步完成）
+  let opusSupported = true // 检测结果；不支持时播放入口拦截并弹窗
+  let unsupportedDialogShown = false // 弹窗去重：同一次不支持期间不重复弹窗
+  let insecureDialogShown = false // 非安全环境提示弹窗去重（用户关闭后可再次触发）
+  let streamActive = false // 当前是否有活跃流（可 resume）；页面离开销毁后为 false
+  let audioUrl = '' // 当前流的完整 URL（恢复/seek 时重建）
   let recoveryAttempts = 0
-  let lastAudioTime = 0
+  let endedHandled = false // 防止 finished() 在 tick 中重复触发结束处理
   let autoScrolling = false
   let autoScrollTimer = null
+  let tickTimer = null
 
   // ---- 歌词偏移 localStorage（原 5480-5500 照抄）----
   function getStoredLyricOffsets() {
@@ -108,7 +119,7 @@ export const usePlayerStore = defineStore('player', () => {
     if (!currentAudioPath.value && !open.value && !loading.value) return false
     return true
   })
-  const paused = ref(true) // audio 非响应式，需在 play/pause 事件里同步
+  const paused = ref(true) // 引擎播放意图状态（start/pause/resume/结束 时同步）
   const titleText = computed(() => {
     const d = data.value || {}
     const s = d.song || {}, tag = d.tag || {}
@@ -136,67 +147,213 @@ export const usePlayerStore = defineStore('player', () => {
 
   function previewBitrateLabel() {
     const d = data.value
-    if (d && d.previewTranscoded === false) return '正在直接播放原始音频（该格式未勾选转码，无压缩处理）'
     const b = (d && d.previewBitrate) || 96
-    return '播放使用 ' + b + 'kbps 压缩流（自动缓存加速，不修改原始音频）'
+    return '播放使用 ' + b + 'kbps Opus 流（自动缓存加速，不修改原始音频）'
   }
 
   function playerDuration() {
-    const d = Number(audio ? audio.duration : 0)
-    if (isFinite(d) && d > 0) return d
-    const sd = Number((data.value && data.value.song && data.value.song.duration) || 0)
+    const d = data.value
+    if (!d) return 0
+    const sd = Number((d.song && d.song.duration) || 0)
     if (isFinite(sd) && sd > 0) return sd
-    const td = Number((data.value && data.value.tag && data.value.tag.duration) || 0)
+    const td = Number((d.tag && d.tag.duration) || 0)
     if (isFinite(td) && td > 0) return td
     return 0
   }
 
-  // ---- 初始化：取 <audio> 并绑定全局事件（原 5860-5890 照抄语义）----
+  // MAOP 流 URL：start 为 seek 起点（毫秒，后端按 20ms 包网格对齐）。
+  function audioUrlFor(path, startMs) {
+    const u = base + '/api/audio?path=' + encodeURIComponent(path)
+    return startMs > 0 ? (u + '&start=' + Math.round(startMs)) : u
+  }
+
+  // ---- 初始化：创建引擎 + 100ms 位置 tick（替代原 <audio> 事件绑定）----
+  // 幂等：重复调用不会覆盖 engine 导致旧引擎泄漏。
   function init() {
-    audio = document.getElementById('sharedAudio')
-    if (!audio) return
-    paused.value = audio.paused
-    audio.addEventListener('loadedmetadata', () => { updateProgress(); updateLyricHighlight(true) })
-    audio.addEventListener('durationchange', () => { updateProgress() })
-    audio.addEventListener('timeupdate', () => {
-      if (isFinite(audio.currentTime) && audio.currentTime > 0) lastAudioTime = audio.currentTime
-      curTime.value = audio.currentTime || 0
-      updateProgress()
-      updateLyricHighlight(false)
-    })
-    audio.addEventListener('seeked', () => {
-      if (isFinite(audio.currentTime) && audio.currentTime > 0) lastAudioTime = audio.currentTime
-      curTime.value = audio.currentTime || 0
-      updateProgress()
-      updateLyricHighlight(true)
-    })
-    audio.addEventListener('play', () => { paused.value = false; updatePlayBtn() })
-    audio.addEventListener('playing', () => { paused.value = false; loading.value = false; recoveryAttempts = 0; updatePlayBtn() })
-    audio.addEventListener('waiting', () => { if (open.value) { loading.value = true; updatePlayBtn() } })
-    audio.addEventListener('canplay', () => { if (open.value && !audio.paused) { loading.value = false; paused.value = false; updatePlayBtn() } })
-    audio.addEventListener('pause', () => {
-      if (isFinite(audio.currentTime) && audio.currentTime > 0) lastAudioTime = audio.currentTime
-      paused.value = true
-      updatePlayBtn()
-    })
-    audio.addEventListener('ended', () => { paused.value = true; loading.value = false; updatePlayBtn() })
-    audio.addEventListener('error', () => {
+    if (engine) return
+    engine = new MaopEngine()
+    // 真实能力检测（AudioDecoder.isConfigSupported opus）：异步进行，不阻塞页面加载；
+    // 首次播放入口会等待检测完成，不支持时弹窗提示而不发起流请求。
+    MaopEngine.checkOpusSupport().then((ok) => {
+      opusChecked = true
+      opusSupported = ok
+    }).catch(() => { opusChecked = true; opusSupported = false })
+    engine.onReady = () => {
       loading.value = false
-      updatePlayBtn()
-      if (!isPlayerMode.value) return
-      const code = (audio.error && audio.error.code) || 0
-      if (open.value && currentAudioPath.value && (code === 2 || code === 3) && recoveryAttempts < 2) {
-        recoverAudio()
+      recoveryAttempts = 0
+      if (engine.playing) paused.value = false
+    }
+    engine.onError = (msg) => {
+      loading.value = false
+      paused.value = true
+      // 解码器能力类错误（不可用/格式不支持）：重试无意义，直接弹窗提示不支持。
+      if (/解码器不可用|不支持的解码输出格式/.test(msg)) {
+        opusChecked = true
+        opusSupported = false
+        hint.value = '当前浏览器不支持 WebCodecs Opus 音频解码，请更换支持的浏览器'
+        showOpusUnsupportedDialog()
         return
       }
-      const mediaMsg = (audio.error && audio.error.message) || ''
-      hint.value = '音频加载失败: ' + (mediaMsg || '请确认文件可读且格式受支持')
+      // 网络类中断自动恢复（至多 2 次，从当前位置重新开流）；4xx 为确定性错误不重试
+      if (currentAudioPath.value && recoveryAttempts < 2 && !/^HTTP 4/.test(msg)) {
+        recoveryAttempts++
+        const t = engine.position()
+        hint.value = '音频连接中断，正在恢复播放...'
+        loading.value = true
+        endedHandled = false
+        startPlayback(audioUrlFor(currentAudioPath.value, Math.round(t * 1000)), t)
+        return
+      }
+      hint.value = '播放失败: ' + msg
       queryAudioError()
+    }
+    playbackLock = createPlaybackLock({
+      onTakenOver: () => {
+        // 其他页面开始/恢复播放：本页自动暂停（不关闭流，用户可手动抢回）
+        if (!engine) return
+        if (engine.playing || !paused.value) {
+          try { engine.pause() } catch (e) { /* noop */ }
+          paused.value = true
+          loading.value = false
+          setStatus('已在其他页面播放，本页已暂停')
+        }
+      },
     })
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('pagehide', onPageHide)
+      window.addEventListener('beforeunload', onPageHide)
+      window.addEventListener('pageshow', onPageShow)
+    }
+    if (!tickTimer) tickTimer = setInterval(playerTick, 100)
+  }
+
+  // WebCodecs opus 不支持提示（弹窗去重；用户关闭后可再次触发）。
+  function showOpusUnsupportedDialog() {
+    if (unsupportedDialogShown) return
+    unsupportedDialogShown = true
+    appAlert('当前浏览器不支持 WebCodecs Opus 音频解码。音乐助手通过 WebCodecs 的 AudioDecoder 解码 Opus 音频流，建议使用最新 Chrome/Edge，或支持 WebCodecs Opus 的 Safari/新版 Firefox。', { title: '当前浏览器不支持音频播放' }).finally(() => { unsupportedDialogShown = false })
+  }
+
+  // 安全环境检测：WebCodecs 解码器仅在安全上下文（HTTPS / localhost / 本机地址）中可获取，
+  // 非安全上下文（普通 HTTP 局域网地址）播放必然失败。isSecureContext 为标准标志，
+  // 老环境无此标志时按协议/主机名兜底判断；无法判断时按安全处理（放行）。
+  function isSecureContext() {
+    if (typeof window !== 'undefined' && typeof window.isSecureContext === 'boolean') return window.isSecureContext
+    try {
+      const loc = window.location
+      if (/^https:|^wss:/.test(loc.protocol)) return true
+      return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(loc.hostname)
+    } catch (e) { return true }
+  }
+
+  // 非安全环境提醒（弹窗去重；用户关闭后可再次触发）。
+  function showInsecureContextDialog() {
+    if (insecureDialogShown) return
+    insecureDialogShown = true
+    appAlert('当前环境为非安全上下文（HTTP 访问），无法获取 WebCodecs 音频解码器，播放会失败。请通过 HTTPS 或本机地址（localhost / 127.0.0.1）访问音乐助手后再播放。', { title: '需要安全环境播放' }).finally(() => { insecureDialogShown = false })
+  }
+
+  // 播放页入口预检：非安全环境时立即提醒（页面本身不拦截；播放入口另有硬拦截）。
+  function warnIfInsecureContext() {
+    if (!isSecureContext()) showInsecureContextDialog()
+  }
+
+  // 所有进入播放意图的入口统一走此包装：先抢占跨页面播放权，再开流。
+  // 非安全环境：不开流、弹窗提醒需要安全环境播放。
+  // opus 支持检测未完成时等待；不支持时不开流、弹窗提示并清理加载态。
+  async function startPlayback(url, startSec) {
+    if (!engine) return
+    if (!isSecureContext()) {
+      loading.value = false
+      paused.value = true
+      hint.value = '当前为非安全环境，无法获取 WebCodecs 解码器，请通过 HTTPS 或本机地址访问'
+      showInsecureContextDialog()
+      return
+    }
+    if (!opusChecked) {
+      await MaopEngine.checkOpusSupport().then((ok) => {
+        opusChecked = true
+        opusSupported = ok
+      }).catch(() => { opusChecked = true; opusSupported = false })
+    }
+    if (!opusSupported) {
+      loading.value = false
+      paused.value = true
+      hint.value = '当前浏览器不支持 WebCodecs Opus 音频解码，请更换支持的浏览器'
+      showOpusUnsupportedDialog()
+      return
+    }
+    if (playbackLock) playbackLock.claim()
+    streamActive = true
+    engine.start(url, startSec)
+  }
+
+  function claimPlayback() {
+    if (playbackLock) playbackLock.claim()
+  }
+
+  // 页面离开（关闭标签页/刷新/跳转）：停止全部音频并释放设备，通知其他页面释放。
+  function onPageHide() {
+    if (!engine) return
+    try { engine.destroy() } catch (e) { /* noop */ }
+    streamActive = false
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
+    if (playbackLock) playbackLock.release()
+    recoveryAttempts = 0
+    endedHandled = false
+    paused.value = true
+    loading.value = false
+  }
+
+  // bfcache 恢复：已销毁引擎上下文，复位为停止状态，不自动播放；重新点击可重建播放。
+  function onPageShow(ev) {
+    if (!ev || !ev.persisted) return
+    streamActive = false
+    recoveryAttempts = 0
+    endedHandled = false
+    paused.value = true
+    loading.value = false
+    curTime.value = 0
+    if (engine && !tickTimer) tickTimer = setInterval(playerTick, 100)
+  }
+
+  // 组件卸载清理（App.vue onBeforeUnmount）：移除监听、关闭通道与音频上下文。
+  function dispose() {
+    if (typeof window !== 'undefined' && window.removeEventListener) {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('beforeunload', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+    }
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null }
+    if (playbackLock) {
+      try { playbackLock.release() } catch (e) { /* noop */ }
+      try { playbackLock.dispose() } catch (e) { /* noop */ }
+      playbackLock = null
+    }
+    if (engine) {
+      try { engine.destroy() } catch (e) { /* noop */ }
+      engine = null
+    }
+    streamActive = false
+    paused.value = true
+    loading.value = false
+  }
+
+  function playerTick() {
+    if (!engine || !currentAudioPath.value) return
+    if (engine.finished() && !endedHandled) {
+      endedHandled = true
+      paused.value = true
+      loading.value = false
+    }
+    const t = engine.position()
+    if (isFinite(t)) curTime.value = t
+    updateProgress()
+    updateLyricHighlight(false)
   }
 
   function updateProgress() {
-    const cur = audio ? (audio.currentTime || 0) : curTime.value
+    const cur = engine ? engine.position() : curTime.value
     const dur = playerDuration()
     curTime.value = cur
     duration.value = dur
@@ -207,20 +364,18 @@ export const usePlayerStore = defineStore('player', () => {
   }
   const seekPct = ref('0') // playerSeek range value（0-1000）
 
-  function updatePlayBtn() { /* 播放按钮状态由 loading/paused 派生，组件响应式渲染 */ }
-
   function updateLyricHighlight(force) {
     if (!open.value) return
     const lv = lyrics.value
     if (!lv.length || lv[0].time === null) return // 无时间戳歌词：不高亮不滚动
-    const t = audio ? (audio.currentTime || 0) : curTime.value
+    const t = curTime.value
     const offset = Number((data.value && data.value.lyricOffset) || 0)
     let idx = -1
     for (let i = 0; i < lv.length; i++) { if (lv[i].time + offset <= t + 0.12) idx = i; else break }
     const changed = idx !== lyricActive.value
     lyricActive.value = idx
     if (force) manualScrollTs.value = 0 // 用户主动跳转（进度条/快进快退/调整偏移）时恢复跟随
-    // 手动阅读模式：一段时间内不强制拉回当前播放行（原 15s 规则）
+    // 手动滚动期间暂停自动拉回；停止手动滚动 1s 后恢复跟随当前播放行
     if (manualScrollTs.value && (Date.now() - manualScrollTs.value) < PLAYER_LYRIC_MANUAL_SCROLL_MS) return
     if (manualScrollTs.value) manualScrollTs.value = 0
     if (idx >= 0) lyricScrollTick.value++ // 组件据此执行居中滚动
@@ -370,7 +525,61 @@ export const usePlayerStore = defineStore('player', () => {
     return previewBitrateLabel()
   }
 
-  function savePlayerData() {
+  function applyPlayerSavedState(d, j, opts) {
+    const { repaired, wasLyricsOnly, wasCoverOnly, shiftLyrics, lyricsOut, names, t } = opts
+    if (j.song) {
+      songsStore.updateSong(j.song)
+      songsStore.cacheSong(d.path, j.song)
+      d.song = Object.assign({}, d.song || {}, j.song)
+      if (j.song.hasCover !== undefined) {
+        d.hasCoverOverride = !!j.song.hasCover
+        d.coverSrc = j.song.hasCover ? (base + '/api/cover?path=' + encodeURIComponent(d.path) + '&t=' + (j.song.updated || Date.now())) : null
+      }
+    }
+    if (repaired) {
+      d.tag = Object.assign({}, d.tag || {})
+      if (!wasLyricsOnly && !wasCoverOnly) {
+        for (const n of names) {
+          if (n === 'lyrics') d.tag.lyrics = lyricsOut
+          else if (t[n] !== undefined && t[n] !== null) d.tag[n] = String(t[n])
+        }
+      } else if (wasLyricsOnly || shiftLyrics) {
+        d.tag.lyrics = lyricsOut
+      }
+      d.tag.supportedWrite = true
+    }
+    d.scrapeCandidate = null
+    d.lyricsOnlyScrape = false
+    d.coverOnlyScrape = false
+    if (shiftLyrics) {
+      d.tag = Object.assign({}, d.tag || {})
+      d.tag.lyrics = lyricsOut
+      d.lyricOffset = 0
+      saveStoredLyricOffset(d.path, 0)
+    }
+    if (!wasLyricsOnly) d.saveCover = null
+    d.fromEdit = false
+    d.baseFromEdit = false
+    capturePlayerBase(d)
+    fromEdit.value = false
+    // 编辑弹窗同曲打开时：标记播放器内刮削保存路径（closePlayer 时刷新编辑表单）
+    if (hooks.edit && hooks.edit.isEditOpenFor && hooks.edit.isEditOpenFor(d.path)) {
+      scrapeSavedPath.value = d.path
+    }
+    renderPlayerView()
+    let savedMsg = repaired ? '修复并保存成功' : '保存成功，数据已写入文件'
+    if (!repaired && wasLyricsOnly) savedMsg = '保存成功，歌词已写入文件'
+    else if (!repaired && wasCoverOnly) savedMsg = '保存成功，封面已写入文件'
+    if (shiftLyrics) savedMsg += '，歌词时间偏移已应用'
+    hint.value = savedMsg
+    setStatus(repaired ? '修复并保存完成' : '保存成功')
+    if (repaired) {
+      showToast('修复并保存成功')
+      songsStore.reload()
+    }
+  }
+
+  async function savePlayerData() {
     const d = data.value
     if (!d) return
     const lyricOff = Number(d.lyricOffset) || 0
@@ -408,51 +617,51 @@ export const usePlayerStore = defineStore('player', () => {
       form.append('coverId', coverInfo.id || '')
       form.append('coverUrl', coverInfo.cover_url || '')
     }
-    api('/api/edit', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: form.toString() })
-      .then(json)
-      .then((j) => {
-        if (j.error) throw new Error(j.error)
-        if (j.song) {
-          songsStore.updateSong(j.song)
-          songsStore.cacheSong(d.path, j.song)
-          d.song = Object.assign({}, d.song || {}, j.song)
-          if (j.song.hasCover !== undefined) {
-            d.hasCoverOverride = !!j.song.hasCover
-            d.coverSrc = j.song.hasCover ? (base + '/api/cover?path=' + encodeURIComponent(d.path) + '&t=' + (j.song.updated || Date.now())) : null
+    const opts = { wasLyricsOnly, wasCoverOnly, shiftLyrics, lyricsOut, names, t }
+    let repairing = false
+    try {
+      const r = await api('/api/edit', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: form.toString() })
+      let j
+      try {
+        j = await json(r)
+      } catch (e) {
+        if (e && e.repairRequired) {
+          const ok = await appConfirm(
+            '保存失败: ' + ((e && e.message) || e) + '\n\n该文件容器无法写入标签，但音频可以解码。是否重新封装为 FLAC 并写入当前信息？\n原文件会备份到回收站，文件较大时可能需要较长时间。',
+            { title: '修复文件并保存', okText: '修复并保存', cancelText: '取消' }
+          )
+          if (!ok) {
+            hint.value = '保存失败（未修复）'
+            setStatus('已取消修复，原文件未改动')
+            return
           }
+          repairing = true
+          hint.value = '正在重新封装为 FLAC...'
+          setStatus('修复中...')
+          const rr = await api('/api/repair', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: form.toString() })
+          j = await json(rr)
+          if (j.error) throw new Error(j.error)
+          applyPlayerSavedState(d, j, Object.assign({ repaired: true }, opts))
+          return
         }
-        d.scrapeCandidate = null
-        d.lyricsOnlyScrape = false
-        d.coverOnlyScrape = false
-        if (shiftLyrics) {
-          d.tag = Object.assign({}, d.tag || {})
-          d.tag.lyrics = lyricsOut
-          d.lyricOffset = 0
-          saveStoredLyricOffset(d.path, 0)
-        }
-        if (!wasLyricsOnly) d.saveCover = null
-        d.fromEdit = false
-        d.baseFromEdit = false
-        capturePlayerBase(d)
-        fromEdit.value = false
-        // 编辑弹窗同曲打开时：标记播放器内刮削保存路径（closePlayer 时刷新编辑表单）
-        if (hooks.edit && hooks.edit.isEditOpenFor && hooks.edit.isEditOpenFor(d.path)) {
-          scrapeSavedPath.value = d.path
-        }
-        renderPlayerView()
-        let savedMsg = '保存成功，数据已写入文件'
-        if (wasLyricsOnly) savedMsg = '保存成功，歌词已写入文件'
-        else if (wasCoverOnly) savedMsg = '保存成功，封面已写入文件'
-        if (shiftLyrics) savedMsg += '，歌词时间偏移已应用'
-        hint.value = savedMsg
-        setStatus('保存成功')
-      })
-      .catch((e) => {
-        hint.value = '保存失败: ' + ((e && e.message) || e)
-        setStatus('保存失败: ' + ((e && e.message) || e))
-        appAlert('保存失败: ' + ((e && e.message) || e))
-      })
-      .finally(() => { saveBusy.value = false })
+        throw e
+      }
+      if (j.error) throw new Error(j.error)
+      applyPlayerSavedState(d, j, Object.assign({ repaired: false }, opts))
+    } catch (e) {
+      const msg = String((e && e.message) || e)
+      if (repairing) {
+        hint.value = '修复失败: ' + msg
+        setStatus('修复失败: ' + msg)
+        appAlert('修复失败: ' + msg)
+      } else {
+        hint.value = '保存失败: ' + msg
+        setStatus('保存失败: ' + msg)
+        appAlert('保存失败: ' + msg)
+      }
+    } finally {
+      saveBusy.value = false
+    }
   }
 
   // ---- 打开/关闭/切换（原 5066-5190 照抄语义）----
@@ -505,26 +714,21 @@ export const usePlayerStore = defineStore('player', () => {
         fromEdit: !!(opts && opts.fromEdit), saveCover,
         lyricOffset: getStoredLyricOffset(path),
         previewBitrate: (j && j.preview_bitrate) || 96,
-        previewTranscoded: !!(j && j.preview_transcoded),
         scrapeCandidate: null, lyricsOnlyScrape: false, coverOnlyScrape: false,
       }
       capturePlayerBase(data.value)
       if (j.song) songsStore.cacheSong(path, j.song)
-      audio.pause()
+      engine.stop() // 中断上一首的流/解码器
       recoveryAttempts = 0
-      lastAudioTime = 0
+      endedHandled = false
       currentAudioPath.value = path
-      audio.src = base + '/api/audio?path=' + encodeURIComponent(path) + '&preview=1'
-      audio.load()
+      audioUrl = audioUrlFor(path, 0)
+      startPlayback(audioUrl, 0)
       loading.value = true
       tab.value = 'lyrics'
       loadingText.value = ''
       renderPlayerView()
       queueAdd(data.value)
-      try {
-        const pr = audio.play()
-        if (pr && pr.catch) pr.catch((e) => { loading.value = false; showPlayerError(e) })
-      } catch (e) { /* noop */ }
     } catch (e) {
       if (s !== seq.value) return
       loadingText.value = ''
@@ -539,12 +743,16 @@ export const usePlayerStore = defineStore('player', () => {
 
   function close() {
     seq.value++
-    try { audio.pause(); audio.removeAttribute('src'); audio.load() } catch (e) { /* noop */ }
+    try { engine.stop() } catch (e) { /* noop */ }
+    try { engine.pause() } catch (e) { /* noop */ } // 挂起输出，确保立即静音
+    streamActive = false
+    audioUrl = ''
     open.value = false
     loading.value = false
     seeking.value = false
     recoveryAttempts = 0
-    lastAudioTime = 0
+    endedHandled = false
+    paused.value = true
     isPlayerMode.value = false
     minimized.value = false
     playlistOpen.value = false
@@ -573,43 +781,73 @@ export const usePlayerStore = defineStore('player', () => {
 
   // ---- 播放控制 ----
   function togglePlay() {
-    if (audio.paused) {
+    if (!engine || !currentAudioPath.value) return
+    if (engine.finished()) { // 播完后再按播放：从头重新开流
+      endedHandled = false
       loading.value = true
-      try {
-        const pr = audio.play()
-        if (pr && pr.catch) pr.catch((e) => { loading.value = false; showPlayerError(e) })
-      } catch (e) { loading.value = false; showPlayerError(e); return }
-    } else {
-      audio.pause()
+      startPlayback(audioUrlFor(currentAudioPath.value, 0), 0)
+      return
+    }
+    if (engine.playing) {
+      engine.pause()
+      paused.value = true
       loading.value = false
+    } else {
+      if (!streamActive) { // 页面离开/销毁后无活跃流：从当前进度重新开流
+        loading.value = true
+        endedHandled = false
+        startPlayback(audioUrlFor(currentAudioPath.value, Math.round(curTime.value * 1000)), curTime.value)
+        return
+      }
+      claimPlayback()
+      engine.resume()
+      paused.value = false
     }
   }
-  function seekBy(delta) {
+
+  // seek 统一入口：按目标秒重新开流（后端 start 参数定位，缓存命中时极快）。
+  function seekTo(t) {
+    if (!engine || !currentAudioPath.value) return
     const dur = playerDuration()
-    let t = (audio.currentTime || 0) + delta
-    if (t < 0) t = 0
-    if (dur > 0 && t > dur) t = dur
-    try { audio.currentTime = t } catch (e) { /* noop */ }
-    curTime.value = t
+    let target = Math.max(0, Number(t) || 0)
+    if (dur > 0 && target > dur) target = dur
+    const wasPlaying = engine.playing
+    // 不支持 opus 时暂停中 seek 也不开流（静默分支同样拦截）。
+    if (!opusSupported && opusChecked) {
+      hint.value = '当前浏览器不支持 WebCodecs Opus 音频解码，请更换支持的浏览器'
+      showOpusUnsupportedDialog()
+      return
+    }
+    const startMs = Math.round(target * 1000)
+    audioUrl = audioUrlFor(currentAudioPath.value, startMs)
+    endedHandled = false
+    if (wasPlaying) {
+      startPlayback(audioUrl, target)
+    } else {
+      streamActive = true
+      engine.start(audioUrl, target)
+      engine.pause() // 暂停中 seek：保持暂停（新流静默待恢复）
+    }
+    curTime.value = target
     updateProgress()
     updateLyricHighlight(true)
   }
+  function seekBy(delta) {
+    seekTo((engine ? engine.position() : curTime.value) + delta)
+  }
   function seekToTime(t) {
-    try { audio.currentTime = Math.max(0, t) } catch (e) { /* noop */ }
-    curTime.value = audio.currentTime || 0
-    updateProgress()
-    updateLyricHighlight(true)
+    seekTo(Math.max(0, t))
   }
   function commitSeek(pctValue) {
     if (!seeking.value) return
     const dur = playerDuration()
-    if (dur > 0) { try { audio.currentTime = (parseFloat(pctValue) / 1000) * dur } catch (e) { /* noop */ } }
+    if (dur > 0) seekTo((parseFloat(pctValue) / 1000) * dur)
     seeking.value = false
     updateProgress()
     updateLyricHighlight(true)
   }
   function beginSeek() { seeking.value = true }
-  function setVolume(v) { volume.value = parseFloat(v); if (audio) audio.volume = parseFloat(v) }
+  function setVolume(v) { volume.value = parseFloat(v); if (engine) engine.setVolume(parseFloat(v)) }
   function setTab(t) {
     tab.value = t
     if (t === 'lyrics') updateLyricHighlight(true)
@@ -618,13 +856,12 @@ export const usePlayerStore = defineStore('player', () => {
   // 歌词行点击（原 lv.onclick）：跳到该行时间，暂停则播放
   function seekToLyric(time) {
     const lyrOff = Number((data.value && data.value.lyricOffset) || 0)
-    seekToTime(Math.max(0, parseFloat(time) + lyrOff))
-    if (audio.paused) {
+    seekTo(Math.max(0, parseFloat(time) + lyrOff))
+    if (engine && !engine.playing) {
       loading.value = true
-      try {
-        const pr = audio.play()
-        if (pr && pr.catch) pr.catch((e) => { loading.value = false; showPlayerError(e) })
-      } catch (e) { loading.value = false; showPlayerError(e) }
+      claimPlayback()
+      engine.resume()
+      paused.value = false
     }
   }
 
@@ -643,36 +880,16 @@ export const usePlayerStore = defineStore('player', () => {
     showToast('歌词已' + (delta < 0 ? '提前' : '延后') + ' 0.5 秒（当前偏移 ' + (next > 0 ? '+' : '') + next.toFixed(1) + ' 秒）')
   }
 
-  // ---- 音频恢复（原 recoverPlayerAudio 照抄）----
+  // ---- 音频恢复（引擎 onError 自动重试至多 2 次；此函数保留供外部调用）----
   function recoverAudio() {
-    if (!currentAudioPath.value) return
+    if (!engine || !currentAudioPath.value) return
     if (recoveryAttempts >= 2) return
     recoveryAttempts++
-    let t = (isFinite(audio.currentTime) && audio.currentTime > 0) ? audio.currentTime : lastAudioTime
-    if (t < 0) t = 0
+    const t = engine.position()
     loading.value = true
     hint.value = '音频连接中断，正在恢复播放...'
-    const url = base + '/api/audio?path=' + encodeURIComponent(currentAudioPath.value) + '&preview=1&_r=' + Date.now()
-    let resumed = false
-    const resumePlayback = () => {
-      if (resumed) return
-      resumed = true
-      try { if (t > 0) audio.currentTime = t } catch (e) { /* noop */ }
-      try {
-        const pr = audio.play()
-        if (pr && pr.catch) pr.catch((e) => { loading.value = false; showPlayerError(e) })
-      } catch (e) { loading.value = false; showPlayerError(e) }
-    }
-    const onReady = () => {
-      audio.removeEventListener('loadedmetadata', onReady)
-      audio.removeEventListener('canplay', onReady)
-      resumePlayback()
-    }
-    audio.addEventListener('loadedmetadata', onReady)
-    audio.addEventListener('canplay', onReady)
-    audio.src = url
-    audio.load()
-    setTimeout(resumePlayback, 1500)
+    endedHandled = false
+    startPlayback(audioUrlFor(currentAudioPath.value, Math.round(t * 1000)), t)
   }
 
   function queryAudioError() {
@@ -718,14 +935,15 @@ export const usePlayerStore = defineStore('player', () => {
     if (!p) return
     const song = (data.value && data.value.song) || songsStore.getCachedSong(p) || {}
     const name = song.title || p
-    const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', { title: '移入回收站', okText: '移入回收站' })
+    const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', { title: '删除文件', okText: '移入回收站', extraText: '彻底删除', extraDanger: true })
     if (!ok) return
+    const permanent = appDialogChecked()
     deleteBusy.value = true
     const focusPath = songsStore.pickSelectionBeforeDelete([p])
-    try { audio.pause() } catch (e) { /* noop */ }
-    setStatus('正在移入回收站...')
+    try { engine.pause() } catch (e) { /* noop */ }
+    setStatus(permanent ? '正在彻底删除...' : '正在移入回收站...')
     try {
-      const r = await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' })
+      const r = await api('/api/delete?path=' + encodeURIComponent(p) + (permanent ? '&permanent=1' : ''), { method: 'POST' })
       const j = await json(r)
       if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status))
       // 编辑弹窗同曲打开时关闭（原 closeModal 语义由 edit 钩子处理）
@@ -734,8 +952,8 @@ export const usePlayerStore = defineStore('player', () => {
       close()
       songsStore.removeSongs([p])
       songsStore.selectSong(focusPath || '', !!focusPath)
-      setStatus('已移入回收站: ' + p)
-      showToast('已移入回收站')
+      setStatus((permanent ? '已彻底删除: ' : '已移入回收站: ') + p)
+      showToast(permanent ? '已彻底删除' : '已移入回收站')
     } catch (e) {
       setStatus('删除失败: ' + ((e && e.message) || e))
       appAlert('删除失败: ' + ((e && e.message) || e))
@@ -788,12 +1006,12 @@ export const usePlayerStore = defineStore('player', () => {
     hasCover, coverSrc, hasTimedLyrics, canSave, playbarVisible, paused,
     titleText, artistText, albumText, prevPath, nextPath, bitrateLabel,
     pbPrevPath, pbNextPath, hasScrape, hasFn,
-    init, playerDuration, updateProgress, updateLyricHighlight,
+    init, dispose, playerDuration, updateProgress, updateLyricHighlight,
     onLyricManualScroll, beginAutoScroll, lyricCenterTarget,
     savePlayerData, cancelPendingData, applyLyricsCandidate, applyCoverCandidate, applyScrapeCandidate,
     openSong, close, minimize, restore, switchSong,
     togglePlay, seekBy, seekToTime, commitSeek, beginSeek, setVolume, setTab, seekToLyric,
-    adjustLyricOffset, recoverAudio, showPlayerError,
+    adjustLyricOffset, recoverAudio, showPlayerError, warnIfInsecureContext,
     queueAdd, queueClear, togglePlaylist, playlistCover,
     deleteCurrent, scrapeIntoPlayer, fnIsFavorite, fnToggleFavorite, tagRows,
     getStoredLyricOffset, previewBitrateLabel, capturePlayerBase, renderPlayerView,

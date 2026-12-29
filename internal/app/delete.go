@@ -41,6 +41,7 @@ func deleteSongHandler(a *App, w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			dupCacheRemovePaths([]string{clean})
+			lowQualityCacheRemovePaths([]string{clean})
 			sendJson(w, 200, map[string]any{"ok": true, "already_gone": true, "path": clean})
 			return
 		}
@@ -57,20 +58,35 @@ func deleteSongHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		sendError(w, 403, "拒绝删除：路径越界")
 		return
 	}
-	// 删除 = 移入应用级回收站（库根目录下的 .musicassistant-trash），
-	// 可通过操作历史撤销；失败时不删除原文件。
+	// 普通删除 = 移入应用级回收站（DataDir/trash 下，与音乐库目录分离），
+	// 可通过操作历史撤销；permanent=1 表示彻底删除：os.Remove 直接删除文件，
+	// 不可恢复。失败时均不破坏原文件。
+	permanent := queryValue(req, "permanent") == "1" || queryValue(req, "permanent") == "true"
 	var fieldSources map[string]string
 	if a.DB != nil {
 		fieldSources = dbGetFieldSources(a.DB, clean)
 	}
-	trashPath, err := moveToTrash(a, clean, root)
-	if err != nil {
-		if os.IsPermission(err) {
-			sendError(w, 500, "无权限删除文件: "+friendlyReadError(clean, err))
+	var trashPath string
+	if permanent {
+		if err := os.Remove(clean); err != nil {
+			if os.IsPermission(err) {
+				sendError(w, 500, "无权限删除文件: "+friendlyReadError(clean, err))
+				return
+			}
+			sendError(w, 500, "彻底删除文件失败: "+err.Error())
 			return
 		}
-		sendError(w, 500, "移入回收站失败: "+err.Error())
-		return
+	} else {
+		var merr error
+		trashPath, merr = moveToTrash(a, clean, root)
+		if merr != nil {
+			if os.IsPermission(merr) {
+				sendError(w, 500, "无权限删除文件: "+friendlyReadError(clean, merr))
+				return
+			}
+			sendError(w, 500, "移入回收站失败: "+merr.Error())
+			return
+		}
 	}
 	a.writeMu.Lock()
 	derr := deleteSongFromLibrary(a, clean)
@@ -79,9 +95,18 @@ func deleteSongHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		sendError(w, 500, "文件已移入回收站，但更新曲库数据库失败: "+derr.Error())
 		return
 	}
-	logApp("已移入回收站: %s -> %s", clean, trashPath)
+	if permanent {
+		logApp("已彻底删除: %s", clean)
+	} else {
+		logApp("已移入回收站: %s -> %s", clean, trashPath)
+	}
 	if a.DB != nil {
-		details := map[string]any{"deleted": true, "trash_path": trashPath, "root": root}
+		details := map[string]any{"deleted": true, "root": root}
+		if permanent {
+			details["permanent"] = true
+		} else {
+			details["trash_path"] = trashPath
+		}
 		if len(fieldSources) > 0 {
 			details["field_sources"] = fieldSources
 		}
@@ -94,7 +119,14 @@ func deleteSongHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	}
 	a.writeMu.Unlock()
 	dupCacheRemovePaths([]string{clean})
-	sendJson(w, 200, map[string]any{"ok": true, "path": clean, "trash_path": trashPath})
+	lowQualityCacheRemovePaths([]string{clean})
+	resp := map[string]any{"ok": true, "path": clean}
+	if permanent {
+		resp["permanent"] = true
+	} else {
+		resp["trash_path"] = trashPath
+	}
+	sendJson(w, 200, resp)
 }
 
 // deleteSongFromLibrary 从内存索引和 SQLite 曲库中移除指定路径，并记录删除墓碑。
@@ -121,7 +153,8 @@ func deleteSongFromLibrary(a *App, p string) error {
 var _ = fmt.Sprintf
 
 type deleteBatchRequest struct {
-	Paths []string `json:"paths"`
+	Paths     []string `json:"paths"`
+	Permanent bool     `json:"permanent"` // true=彻底删除（不进回收站、不可恢复）
 }
 
 func deleteBatchHandler(a *App, w http.ResponseWriter, req *http.Request) {
@@ -139,7 +172,7 @@ func deleteBatchHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		sendError(w, 400, "没有选择要删除的文件")
 		return
 	}
-	deleted, errorsList := deleteBatchCore(a, body.Paths)
+	deleted, errorsList := deleteBatchCore(a, body.Paths, body.Permanent)
 	sendJson(w, 200, map[string]any{"ok": true, "deleted": deleted, "errors": errorsList})
 }
 
@@ -193,10 +226,11 @@ func (m *deleteJobManager) finish() {
 	m.mu.Unlock()
 }
 
-// deleteBatchCore 把 paths 逐个移入回收站并清理曲库索引/数据库记录，
-// 返回成功删除的路径与逐条错误。重复检测的批量删除（全部推荐项 / 勾选项 / 逐首）
-// 均复用此逻辑，保证回收站/撤销行为一致；删除成功后同步维护重复检测内存缓存。
-func deleteBatchCore(a *App, paths []string) ([]string, []map[string]any) {
+// deleteBatchCore 把 paths 逐个移入回收站（permanent=true 时彻底删除）并清理
+// 曲库索引/数据库记录，返回成功删除的路径与逐条错误。重复检测的批量删除
+// （全部推荐项 / 勾选项 / 逐首）均复用此逻辑，保证回收站/撤销行为一致；
+// 删除成功后同步维护重复检测内存缓存。
+func deleteBatchCore(a *App, paths []string, permanent bool) ([]string, []map[string]any) {
 	deleted := []string{}
 	trashPaths := []string{}
 	moves := []MovePair{}
@@ -257,23 +291,32 @@ func deleteBatchCore(a *App, paths []string) ([]string, []map[string]any) {
 				errorsList = append(errorsList, map[string]any{"path": clean, "error": "目标不是普通文件"})
 				return
 			}
-			// 删除 = 移入应用级回收站，可通过操作历史撤销。
+			// 普通删除 = 移入应用级回收站，可通过操作历史撤销；
+			// permanent=true 时彻底删除文件（不可恢复、不记录回收站路径）。
 			var sources map[string]string
 			if a.DB != nil {
 				sources = dbGetFieldSources(a.DB, clean)
 			}
-			trashPath, err := moveToTrash(a, clean, root)
-			if err != nil {
-				msg := err.Error()
-				if os.IsPermission(err) {
-					msg = friendlyReadError(clean, err)
+			var trashPath string
+			var merr error
+			if permanent {
+				merr = os.Remove(clean)
+			} else {
+				trashPath, merr = moveToTrash(a, clean, root)
+			}
+			if merr != nil {
+				msg := merr.Error()
+				if os.IsPermission(merr) {
+					msg = friendlyReadError(clean, merr)
 				}
 				errorsList = append(errorsList, map[string]any{"path": clean, "error": msg})
 				return
 			}
 			deleted = append(deleted, clean)
-			trashPaths = append(trashPaths, trashPath)
-			moves = append(moves, MovePair{From: trashPath, To: clean})
+			if !permanent {
+				trashPaths = append(trashPaths, trashPath)
+				moves = append(moves, MovePair{From: trashPath, To: clean})
+			}
 			if len(sources) > 0 {
 				fieldSourcesMap[clean] = sources
 			}
@@ -294,8 +337,14 @@ func deleteBatchCore(a *App, paths []string) ([]string, []map[string]any) {
 			} else if err := dbSyncCatalog(a.DB, time.Now().Unix()); err != nil {
 				logApp("批量刷新曲库统计失败: %v", err)
 			}
-			if len(moves) > 0 {
-				details := map[string]any{"count": len(moves), "paths": deleted, "trash_paths": trashPaths, "moves": moves}
+			if permanent || len(moves) > 0 {
+				details := map[string]any{"count": len(deleted), "paths": deleted}
+				if permanent {
+					details["permanent"] = true
+				} else {
+					details["trash_paths"] = trashPaths
+					details["moves"] = moves
+				}
 				if len(fieldSourcesMap) > 0 {
 					details["field_sources"] = fieldSourcesMap
 				}
@@ -308,7 +357,12 @@ func deleteBatchCore(a *App, paths []string) ([]string, []map[string]any) {
 			}
 		}
 		dupCacheRemovePaths(deleted)
-		logApp("批量移入回收站: %d 个（成功移动 %d）", len(deleted), len(moves))
+		lowQualityCacheRemovePaths(deleted)
+		if permanent {
+			logApp("批量彻底删除: %d 个", len(deleted))
+		} else {
+			logApp("批量移入回收站: %d 个（成功移动 %d）", len(deleted), len(moves))
+		}
 	}
 	return deleted, errorsList
 }

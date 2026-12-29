@@ -2,7 +2,7 @@
 // 歌曲卡片列表（原 #cards 容器 + loadSongsPage/maybeAutoLoadMore/onListScroll js:3953-4030, 7886-7904 移植）。
 // 无限滚动：window scroll 监听（passive + rAF 节流，照抄 listScrollTick 语义），
 // 接近底部（400px 阈值）自动调 store.loadMore()。
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useSongsStore } from '../stores/songs.js'
 import SongCard from './SongCard.vue'
 import Loading from './Loading.vue'
@@ -40,9 +40,10 @@ watch(() => store.listLoading, (loading) => {
 })
 
 // 选中歌曲需要滚动可见时（原 selectCard(p, true)），平滑滚动到卡片中部
-watch(() => store.selectedPath, (p) => {
+watch(() => store.selectedPath, async (p) => {
   if (!p || !store.scrollSelected) return
   store.scrollSelected = false
+  await nextTick()
   const el = document.querySelector('#cards .card[data-path="' + String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]')
   if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
 })
@@ -71,9 +72,11 @@ const pagerInfo = computed(() => {
 <template>
   <div id="cards" class="cards">
     <Loading v-if="store.listLoading && store.songs.length === 0" text="加载歌曲列表..." />
-    <Loading v-else-if="store.listLoading" text="加载更多歌曲..." />
     <SongCard v-for="s in store.songs" :key="s.path" :song="s" :selected="store.selectedPath === s.path"
       @select="store.selectSong($event)" @play="emit('play', $event)" @edit="emit('edit', $event)" />
+    <div v-if="store.listLoading && store.songs.length > 0" class="cards-more-loading">
+      <Loading text="加载更多歌曲..." />
+    </div>
     <div v-if="!store.listLoading && store.loadError && store.songs.length === 0" class="warn" style="grid-column:1/-1;padding:20px">加载歌曲列表失败: {{ store.loadError }}</div>
     <div v-else-if="!store.listLoading && !store.loadError && store.songs.length === 0" class="ma-loading"><span>暂无歌曲</span></div>
   </div>

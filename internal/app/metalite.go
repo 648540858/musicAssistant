@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -22,7 +21,7 @@ func safeReadSongFileLite(p string) (tag Tag, dur float64, err error) {
 }
 
 func readSongFileLite(p string) (Tag, float64, error) {
-	f := formatName(p)
+	f := contentFormat(p)
 	switch f {
 	case "mp3":
 		return readMP3Lite(p)
@@ -32,7 +31,13 @@ func readSongFileLite(p string) (Tag, float64, error) {
 			return tag, dsfFileDuration(p), err
 		}
 		return readDSFStandardLite(p)
-	case "dff", "ape":
+	case "dff":
+		if hasLeadingID3(p) {
+			tag, _, err := readMP3Lite(p)
+			return tag, dffFileDuration(p), err
+		}
+		return Tag{SupportedWrite: false}, dffFileDuration(p), nil
+	case "ape":
 		if hasLeadingID3(p) {
 			return readMP3Lite(p)
 		}
@@ -166,8 +171,10 @@ func readMP3Lite(p string) (Tag, float64, error) {
 		audioStart = 0
 	}
 	// ID3v1 fallback
+	hasV1 := false
 	if size >= 128 {
 		if tail, err := readAtExact(f, size-128, 128); err == nil && len(tail) == 128 && string(tail[:3]) == "TAG" {
+			hasV1 = true
 			if tag.Title == "" {
 				tag.Title = trimTagString(string(tail[3:33]))
 			}
@@ -184,27 +191,20 @@ func readMP3Lite(p string) (Tag, float64, error) {
 	}
 	// Fast duration estimate from first MPEG frame header and file size.
 	dur := 0.0
-	if ext := strings.ToLower(filepath.Ext(p)); ext == ".mp3" {
-		if probe, _ := readAtExact(f, audioStart, 16*1024); len(probe) > 16 {
-			idx := -1
-			if i := bytesIndexOfBytes(probe, []byte{0xFF, 0xFB}); i >= 0 {
-				idx = i
-			} else if i := bytesIndexOfBytes(probe, []byte{0xFF, 0xF7}); i >= 0 {
-				idx = i
-			}
-			if idx >= 0 && idx+3 < len(probe) {
-				b1, b2 := probe[idx+1], probe[idx+2]
-				rates := []int{0, 5, 7, 11, 15, 23, 29, 43, 59, 67, 80, 93, 104, 120, 136, 153}
-				if b1&0x08 != 0 {
-					rates = []int{0, 23, 45, 65, 83, 95, 115, 125, 145, 165, 175, 195, 210, 230, 250, 265}
+	if probe, _ := readAtExact(f, audioStart, 16*1024); len(probe) > 16 {
+		idx := -1
+		if i := bytesIndexOfBytes(probe, []byte{0xFF, 0xFB}); i >= 0 {
+			idx = i
+		} else if i := bytesIndexOfBytes(probe, []byte{0xFF, 0xF7}); i >= 0 {
+			idx = i
+		}
+		if idx >= 0 && idx+3 < len(probe) {
+			if kbps := mp3FrameBitrateKbps(probe[idx+1], probe[idx+2]); kbps > 0 && size > audioStart {
+				audioBytes := size - audioStart
+				if hasV1 && audioBytes > 128 {
+					audioBytes -= 128
 				}
-				ib := int((b2 >> 4) & 0x0F)
-				if ib > 0 && ib < len(rates) && rates[ib] > 0 {
-					bps := float64(rates[ib] * 1000 / 8)
-					if size > audioStart {
-						dur = float64(size-audioStart) / bps
-					}
-				}
+				dur = float64(audioBytes) / float64(kbps*1000/8)
 			}
 		}
 	}
@@ -236,13 +236,19 @@ func readFLACLite(p string) (Tag, float64, error) {
 		return Tag{}, 0, err
 	}
 	size := st.Size()
-	sig, _ := readAtExact(f, 0, 4)
+	base := int64(0)
+	if id3hdr, _ := readAtExact(f, 0, 10); len(id3hdr) >= 10 {
+		if l := leadingID3TagLen(id3hdr); l > 0 {
+			base = int64(l)
+		}
+	}
+	sig, _ := readAtExact(f, base, 4)
 	if string(sig) != "fLaC" {
 		return Tag{}, 0, nil
 	}
 	tag := Tag{SupportedWrite: true}
 	dur := 0.0
-	off := int64(4)
+	off := base + 4
 	for i := 0; i < 10000 && off+4 <= size; i++ {
 		hbuf, _ := readAtExact(f, off, 4)
 		if len(hbuf) < 4 {

@@ -18,6 +18,7 @@ export function histTypeInfo(type) {
   if (type === 'metadata') return { label: '元数据补全', icon: 'ri-magic-line', cls: 'scrape' }
   if (type === 'scrape') return { label: '刮削补充', icon: 'ri-magic-line', cls: 'scrape' }
   if (type === 'edit') return { label: '手动编辑', icon: 'ri-edit-line', cls: 'edit' }
+  if (type === 'repair') return { label: '修复文件', icon: 'ri-magic-line', cls: 'metadata' }
   if (type === 'organize') return { label: '整理归档', icon: 'ri-folder-settings-line', cls: 'organize' }
   if (type === 'delete') return { label: '移入回收站', icon: 'ri-delete-bin-line', cls: 'delete' }
   return { label: type || '操作', icon: 'ri-history-line', cls: 'other' }
@@ -38,7 +39,7 @@ export function historyMatches(o, filter, query) {
   const q = String(query || '').trim().toLowerCase()
   if (!q) return true
   const info = histTypeInfo(o.type)
-  const hay = [String(o.id || ''), o.type || '', info.label, o.path || '', o.new_path || '', o.source || '', new Date((o.time || 0) * 1000).toLocaleString()].join(' ').toLowerCase()
+  const hay = [String(o.id || ''), o.type || '', info.label, ...(o.type === 'delete' && o.details && o.details.permanent ? ['彻底删除'] : []), o.path || '', o.new_path || '', o.source || '', new Date((o.time || 0) * 1000).toLocaleString()].join(' ').toLowerCase()
   return hay.indexOf(q) >= 0
 }
 

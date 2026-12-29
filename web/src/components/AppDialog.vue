@@ -2,7 +2,7 @@
 // 确认/提示对话框宿主（原 #appDialogModal js:2268-2330 移植）。
 // z-index 600（高于普通弹窗）；ESC 关闭（false），Enter 确认（焦点在按钮时除外）。
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
-import { dialogState, closeDialog } from '../composables/useDialog.js'
+import { dialogState, closeDialog, closeDialogExtra } from '../composables/useDialog.js'
 
 const okRef = ref(null)
 const checked = ref(false)
@@ -48,6 +48,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
           <div class="modal-actions app-dialog-actions">
             <button v-if="dialogState.mode !== 'alert'" @click="onCancel">{{ dialogState.cancelText }}</button>
             <button ref="okRef" :class="dialogState.danger ? 'danger' : 'primary'" @click="onOk">{{ dialogState.okText }}</button>
+            <button v-if="dialogState.extraText" :class="dialogState.extraDanger ? 'danger' : 'primary'" @click="closeDialogExtra()">{{ dialogState.extraText }}</button>
           </div>
         </div>
       </div>

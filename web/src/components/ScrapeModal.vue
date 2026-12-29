@@ -47,7 +47,10 @@ function editorFieldText(key) {
   <ModalShell :open="scrapeStore.open" :title="scrapeStore.title" overlay-class="scrape-modal" box-base-class="scrape-box" @close="scrapeStore.closeScrapeModal()">
     <template #body>
       <div class="edit-path" :title="scrapeStore.path"><b>完整路径</b>{{ scrapeStore.path }}</div>
-      <div class="muted" style="font-size:12px;margin-bottom:8px">修改用于刮削搜索的字段，然后点击下方按钮开始搜索。</div>
+      <div v-if="scrapeStore.mode === 'fingerprint'" class="muted" style="font-size:12px;margin-bottom:8px">
+        将根据音频指纹匹配：先匹配库内已缓存指纹，未命中且已在设置中配置 AcoustID Key 时再在线识别。
+      </div>
+      <div v-else class="muted" style="font-size:12px;margin-bottom:8px">修改用于刮削搜索的字段，然后点击下方按钮开始搜索。</div>
       <div class="scrape-field-grid">
         <label class="scrape-field" v-for="[key, label] in SCRAPE_FIELD_DEFS" :key="key">
           {{ label }}
@@ -57,14 +60,19 @@ function editorFieldText(key) {
           </span>
         </label>
       </div>
-      <div v-if="scrapeStore.context === 'player'" class="fields" style="margin-top:4px">
+      <div v-if="scrapeStore.context === 'player' && scrapeStore.mode !== 'fingerprint'" class="fields" style="margin-top:4px">
         <label><input type="checkbox" id="scrapeLyricsOnly" v-model="scrapeStore.lyricsOnly" @change="onLyricsOnlyChange"> 仅刮削歌词（只显示包含歌词的候选）</label>
         <label><input type="checkbox" id="scrapeCoverOnly" v-model="scrapeStore.coverOnly" @change="onCoverOnlyChange"> 仅刮削封面（只显示包含封面的候选）</label>
       </div>
       <div class="modal-actions" style="margin-top:8px;margin-bottom:10px">
-        <button class="primary" id="scrapeRunBtn" :disabled="scrapeStore.runDisabled" @click="scrapeStore.fetchScrapeCandidates()">
-          <template v-if="scrapeStore.runBusy"><span class="ma-spinner"></span> 刮削中...</template>
-          <template v-else>{{ scrapeStore.buttonLabel }}</template>
+        <!-- 普通刮削与指纹刮削始终同时展示；任一刮削运行时，该按钮显示 loading，另一个禁用；不再出现「重新刮削」 -->
+        <button class="primary" id="scrapeRunBtn" type="button" :disabled="scrapeStore.runBusy || scrapeStore.jobRunning" title="按上方字段搜索元数据" @click="scrapeStore.fetchScrapeCandidates()">
+          <template v-if="scrapeStore.mode === 'text' && scrapeStore.runBusy"><span class="ma-spinner"></span> 刮削中...</template>
+          <template v-else><i class="iconfont ri-search-line"></i> 普通刮削</template>
+        </button>
+        <button type="button" id="fingerprintScrapeBtn" :disabled="scrapeStore.runBusy || scrapeStore.jobRunning" title="根据音频指纹匹配库内歌曲或 AcoustID 在线识别" @click="scrapeStore.openFingerprintScrape(scrapeStore.path, scrapeStore.context)">
+          <template v-if="scrapeStore.mode === 'fingerprint' && scrapeStore.runBusy"><span class="ma-spinner"></span> 刮削中...</template>
+          <template v-else><i class="iconfont ri-fingerprint-line"></i> 指纹刮削</template>
         </button>
         <button type="button" class="danger" id="scrapeStopBtn" v-show="!scrapeStore.stopHidden" @click="scrapeStore.stopScrapeCandidates()"><i class="iconfont ri-close-line"></i> 停止</button>
         <span id="scrapeFieldHint" class="muted" style="font-size:12px">{{ scrapeStore.fieldHint }}</span>
@@ -73,7 +81,7 @@ function editorFieldText(key) {
         <div v-if="scrapeStore.listError" class="warn">{{ scrapeStore.listError }}</div>
         <Loading v-else-if="scrapeStore.jobRunning && scrapeStore.listStarted && !scrapeStore.candidates.length" :text="scrapeStore.loadingText" />
         <div v-else-if="scrapeStore.listStarted && !scrapeStore.candidates.length" class="hist-empty"><i class="iconfont ri-music-2-fill"></i>{{ scrapeStore.placeholderMsg }}</div>
-        <div v-else-if="!scrapeStore.candidates.length && scrapeStore.placeholderText" class="muted" id="scrapeListPlaceholder" style="font-size:12px">{{ scrapeStore.placeholderText }}</div>
+        <div v-else-if="!scrapeStore.candidates.length && (scrapeStore.placeholderText || scrapeStore.mode === 'fingerprint')" class="muted" id="scrapeListPlaceholder" style="font-size:12px">{{ scrapeStore.mode === 'fingerprint' ? scrapeStore.placeholderMsg : scrapeStore.placeholderText }}</div>
         <template v-else-if="scrapeStore.candidates.length">
           <div class="muted" style="font-size:12px;margin-bottom:6px;grid-column:1/-1">{{ scrapeStore.infoText }}</div>
           <div class="cand-card" v-for="(c, idx) in scrapeStore.candidates" :key="candKey(c)" @click="scrapeStore.selectScrapeCandidate(idx)">

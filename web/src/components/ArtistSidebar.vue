@@ -106,6 +106,7 @@ onBeforeUnmount(() => {
     <div class="artist-side-search">
       <span class="search-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
       <input id="artistSideQ" type="text" placeholder="搜索歌手" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" v-model="query" @keydown.esc="query = ''" />
+      <button v-if="query" class="search-clear-btn artist-search-clear" type="button" title="清空搜索" aria-label="清空搜索" @click="query = ''"><i class="iconfont ri-close-line"></i></button>
     </div>
     <div id="artistSideList" class="artist-side-list">
       <Loading v-if="showLoading" :text="loadingText" />
