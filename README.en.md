@@ -37,26 +37,13 @@ Supported formats: MP3, FLAC, DSF/DFF/APE, WMA, M4A, OGG, WAV, AIF/AIFF.
 
 ## Running
 
-### Local run
+Just build with the repo's `build.sh` (see the Development section):
 
 ```bash
-go build -o musicassistant ./cmd/musicassistant
-./musicassistant --root /path/to/music --data-dir ./var --port 127.0.0.1:8080
+./build.sh
 ```
 
-Open `http://127.0.0.1:8080/`.
-
-### Deploy as an fnOS native app
-
-```bash
-./musicassistant \
-  --root /vol1/music \
-  --socket /var/apps/musicassistant/target/app.sock \
-  --base-url /app/musicassistant \
-  --data-dir /var/apps/musicassistant/var/data
-```
-
-Or deploy the fpk built by `build.sh` (see the Development section).
+This produces `musicassistant-x86.fpk` and `musicassistant-arm.fpk`, which can be installed directly as fnOS native apps.
 
 ### Common options
 

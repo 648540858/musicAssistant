@@ -37,26 +37,13 @@ MusicAssistant 用于管理本地音乐文件库：扫描音乐文件建立曲�
 
 ## 运行
 
-### 本地运行
+直接使用仓库的 `build.sh` 构建即可（详见「开发」一节）：
 
 ```bash
-go build -o musicassistant ./cmd/musicassistant
-./musicassistant --root /path/to/music --data-dir ./var --port 127.0.0.1:8080
+./build.sh
 ```
 
-访问 `http://127.0.0.1:8080/`。
-
-### 部署为 fnOS 原生应用
-
-```bash
-./musicassistant \
-  --root /vol1/music \
-  --socket /var/apps/musicassistant/target/app.sock \
-  --base-url /app/musicassistant \
-  --data-dir /var/apps/musicassistant/var/data
-```
-
-或使用 `build.sh` 打包的 fpk（见「开发」一节）。
+产出 `musicassistant-x86.fpk` 与 `musicassistant-arm.fpk`，可直接安装为 fnOS 原生应用。
 
 ### 常用参数
 
