@@ -46,9 +46,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
             <input type="checkbox" v-model="checked"><span>{{ dialogState.checkbox.label }}</span>
           </div>
           <div class="modal-actions app-dialog-actions">
+            <button v-if="dialogState.extraText" class="app-dialog-extra" :class="dialogState.extraDanger ? 'danger' : 'primary'" @click="closeDialogExtra()">{{ dialogState.extraText }}</button>
             <button v-if="dialogState.mode !== 'alert'" @click="onCancel">{{ dialogState.cancelText }}</button>
             <button ref="okRef" :class="dialogState.danger ? 'danger' : 'primary'" @click="onOk">{{ dialogState.okText }}</button>
-            <button v-if="dialogState.extraText" :class="dialogState.extraDanger ? 'danger' : 'primary'" @click="closeDialogExtra()">{{ dialogState.extraText }}</button>
           </div>
         </div>
       </div>

@@ -5,7 +5,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { api, json, base } from '../api/client.js'
 import { setStatus } from '../composables/useToast.js'
-import { appConfirm, appAlert } from '../composables/useDialog.js'
+import { appConfirm, appAlert, appDialogChecked } from '../composables/useDialog.js'
 import { acquireCoverJob, observeVisibility } from '../composables/useCoverLoader.js'
 import { useSongsStore } from '../stores/songs.js'
 import { useFnMusicStore } from '../stores/fnmusic.js'
@@ -124,26 +124,29 @@ function onAddPlaylist() {
   editStore.openPlaylistPickerFor(path.value)
 }
 
-// 移入回收站（原 deleteCurrentSong js:4426）
+// 移入回收站（原 deleteCurrentSong js:4426）；确认框带「彻底删除」附加按钮（与 edit.js/player.js 同一提示）
 async function onDelete() {
   const p = path.value
   if (!p || deleting.value) return
   const name = props.song.title || p
   songsStore.selectSong(p, false)
   const ok = await appConfirm('确认将“' + name + '”移入回收站？\n可在操作历史中撤销恢复。', {
-    title: '移入回收站',
+    title: '删除文件',
     okText: '移入回收站',
+    extraText: '彻底删除',
+    extraDanger: true,
   })
   if (!ok) return
+  const permanent = appDialogChecked()
   const focusPath = songsStore.pickSelectionBeforeDelete([p])
   deleting.value = true
-  setStatus('正在移入回收站...')
+  setStatus(permanent ? '正在彻底删除...' : '正在移入回收站...')
   try {
-    const r = await api('/api/delete?path=' + encodeURIComponent(p), { method: 'POST' })
+    const r = await api('/api/delete?path=' + encodeURIComponent(p) + (permanent ? '&permanent=1' : ''), { method: 'POST' })
     const j = await json(r)
     if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status))
     songsStore.removeSongs([p]) // applyDeletedPaths
-    setStatus('已移入回收站: ' + p)
+    setStatus((permanent ? '已彻底删除: ' : '已移入回收站: ') + p)
     if (focusPath && focusPath !== p) songsStore.selectSong(focusPath, true)
     else songsStore.selectSong('', false)
   } catch (e) {
