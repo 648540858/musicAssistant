@@ -16,9 +16,9 @@ MusicAssistant manages a local music file library: it scans music directories to
 - **Metadata completion**: searches QQ Music, Kugou, NetEase, Kuwo, LRCLIB and iTunes for matching songs, compares candidates and fills fields as selected (missing fields only by default).
 - **Lyrics and covers**: writes lyrics, embeds album covers; supports uploading replacement covers and rollback.
 - **Per-song editing**: edit dialog for all tag fields, with playback preview.
-- **Playback**: built-in playback view with synced scrolling lyrics, cover background, playback controls and volume.
-- **Organize and cleanup**: detects duplicate songs and albums; organizes file names and directory structure by template, skipping conflicts automatically.
-- **fnOS Music integration**: favorite / unfavorite, playlist management (create, delete, add, move), list search and paginated playback, backup and import of playlists and favorites.
+- **Playback**: built-in playback view with synced scrolling lyrics, cover background, playback controls and volume; supports MAOP/Opus streaming playback (server-side real-time transcoding, WebCodecs decoding on the client).
+- **Organize and cleanup**: Chromaprint audio-fingerprint duplicate detection (songs and albums); low-quality song detection with batch repair; AcoustID metadata scraping; organizes file names and directory structure by template, skipping conflicts automatically; permanent deletion from the trash.
+- **fnOS Music integration**: favorite / unfavorite, playlist management (create, delete, add, move), list search with scroll-based preloading, backup and import of playlists and favorites.
 - **Operation history**: every edit, scrape and organize operation is recorded and can be undone in one step.
 
 Supported formats: MP3, FLAC, DSF/DFF/APE, WMA, M4A, OGG, WAV, AIF/AIFF.
