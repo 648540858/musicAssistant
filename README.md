@@ -6,19 +6,15 @@
 
 ---
 
-## 这个项目做什么
-
-MusicAssistant 用于管理本地音乐文件库：扫描音乐文件建立曲库，为歌曲补全元数据（标题、歌手、专辑、年份、歌词、封面），提供编辑、播放、整理与清理能力，并可与飞牛音乐的收藏和歌单联动。所有写操作均可撤销。
-
 ## 主要功能
 
-- **曲库扫描**：扫描音乐目录建立歌曲、艺术家、专辑曲库；再次扫描时仅处理有变化的文件，中断后可续扫。
-- **元数据补全**：从 QQ音乐、酷狗、网易云、酷我、LRCLIB、iTunes 搜索匹配歌曲，对比候选结果后按字段补全（默认只填缺失字段）。
-- **歌词与封面**：写入歌词、嵌入专辑封面；支持上传替换封面与回滚。
-- **音频指纹**：后台静默采集 Chromaprint 音频指纹。指纹对比用于重复歌曲检测，可区分 Live / DJ版 / 串烧等不同版本；指纹检索先在库内匹配，未命中时可选调用 AcoustID 在线识别，返回候选录音辅助元数据刮削。
-- **单曲编辑**：编辑弹窗中修改各标签字段，支持播放预览。
-- **播放**：内置播放视图，含同步滚动歌词、封面背景、播放控制与音量调节；支持 MAOP/Opus 流式播放：服务端实时转码为 Opus 并缓存，前端 WebCodecs 解码，实现秒播与快速定位。
-- **整理清理**：Chromaprint 音频指纹重复检测（歌曲与专辑）；低质量歌曲检测与批量修复；AcoustID 元数据刮削；按模板整理文件名与目录结构（冲突自动跳过）；回收站文件彻底删除。
+- **曲库扫描**：扫描音乐目录建立数据索引；加速搜索。
+- **音频指纹**：采集 Chromaprint 音频指纹。用于重复歌曲检测和AcoustID 在线识别。
+- **元数据补全**：从多个数据源搜索匹配歌曲，对比候选结果后按字段补全，支持单曲补全和全量自动扫描不全。支持使用元数据字段刮削和音频指纹刮削两种方式。
+- **播放**：内置播放视图，含同步滚动歌词，使用服务端实时转码为 Opus 并缓存，前端 WebCodecs 解码，实现秒播与快速定位。
+- **整理清理**：支持按照音频指纹进行进准的重复检测；重复文件可直接移入回收站；支持撤销。
+- **低质量歌曲检测**：支持对与低质量歌曲进行批量检索后移除。
+- **数据修复**：支持对于格式错误的音频文件进行修复；
 - **飞牛音乐联动**：收藏 / 取消收藏、歌单管理（新建、删除、加歌、移歌）、列表搜索与滚动自动预加载、歌单与收藏的备份导入。
 - **操作历史**：所有编辑、刮削、整理操作均记录历史，可一键撤销。
 
@@ -28,40 +24,23 @@ MusicAssistant 用于管理本地音乐文件库：扫描音乐文件建立曲�
 
 <!-- 截图占位：请在此处插入界面截图（建议存放于 docs/screenshots/ 目录） -->
 
-<!-- 曲库界面：![曲库界面](docs/screenshots/library.png) -->
+曲库界面：![曲库界面](docs/screenshots/library.png) 
 
-<!-- 编辑弹窗：![编辑弹窗](docs/screenshots/edit.png) -->
+编辑弹窗：![编辑弹窗](docs/screenshots/edit.png) 
 
-<!-- 播放视图：![播放视图](docs/screenshots/player.png) -->
+播放视图：![播放视图](docs/screenshots/player.png) 
 
-<!-- 设置页面：![设置页面](docs/screenshots/settings.png) -->
+设置页面：![设置页面](docs/screenshots/settings.png) 
 
 ## 运行
 
-直接使用仓库的 `build.sh` 构建即可（详见「开发」一节）：
+直接使用仓库的 `build.sh` 构建即可：
 
 ```bash
 ./build.sh
 ```
 
 产出 `musicassistant-x86.fpk` 与 `musicassistant-arm.fpk`，可直接安装为 fnOS 原生应用。
-
-### 常用参数
-
-```text
---root PATH              音乐库根目录，可重复指定
---port HOST:PORT         监听 TCP 地址
---socket FILE            监听 Unix socket（fnOS 网关模式）
---base-url /app/name     路由基础路径（fnOS gatewayPrefix）
---data-dir DIR           数据库与缓存目录
---provider qq,kugou      数据源顺序
---overwrite missing      missing | all | replace
---fnmusic-url URL        飞牛音乐地址
---fnmusic-user USER      飞牛音乐账号
---fnmusic-pass PASS      飞牛音乐密码
-```
-
-完整参数列表以 `./musicassistant --help` 为准。
 
 ## 开发
 

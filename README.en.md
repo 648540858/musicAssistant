@@ -6,19 +6,15 @@ A self-hosted local music library manager with an embedded Web UI, designed for 
 
 ---
 
-## What this project does
-
-MusicAssistant manages a local music file library: it scans music directories to build a song catalog, completes song metadata (title, artist, album, year, lyrics, cover), and provides editing, playback, organizing and cleanup capabilities, with integration into fnOS Music favorites and playlists. Every write operation can be undone.
-
 ## Main features
 
-- **Library scanning**: scans music directories to build a catalog of songs, artists and albums; rescans only process changed files, and interrupted scans can resume.
-- **Metadata completion**: searches QQ Music, Kugou, NetEase, Kuwo, LRCLIB and iTunes for matching songs, compares candidates and fills fields as selected (missing fields only by default).
-- **Lyrics and covers**: writes lyrics, embeds album covers; supports uploading replacement covers and rollback.
-- **Audio fingerprinting**: silently collects Chromaprint fingerprints in the background. Fingerprint comparison powers duplicate-song detection, distinguishing different versions of the same song (Live / DJ version / medley, etc.); fingerprint search first matches within the library and, when configured, falls back to online AcoustID lookup, returning candidate recordings to assist metadata scraping.
-- **Per-song editing**: edit dialog for all tag fields, with playback preview.
-- **Playback**: built-in playback view with synced scrolling lyrics, cover background, playback controls and volume; supports MAOP/Opus streaming playback — the server transcodes in real time to Opus and caches the result, and the client decodes with WebCodecs, enabling instant playback and fast seeking.
-- **Organize and cleanup**: Chromaprint audio-fingerprint duplicate detection (songs and albums); low-quality song detection with batch repair; AcoustID metadata scraping; organizes file names and directory structure by template, skipping conflicts automatically; permanent deletion from the trash.
+- **Library scanning**: scans music directories to build a data index, speeding up search.
+- **Audio fingerprinting**: collects Chromaprint audio fingerprints, used for duplicate-song detection and AcoustID online lookup.
+- **Metadata completion**: searches multiple data sources for matching songs, compares candidates and fills fields as selected; supports per-song completion and full-library auto-completion of incomplete entries, via both metadata-field scraping and audio-fingerprint scraping.
+- **Playback**: built-in playback view with synced scrolling lyrics; the server transcodes to Opus in real time and caches the result, and the client decodes with WebCodecs, enabling instant playback and fast seeking.
+- **Organize and cleanup**: accurate duplicate detection based on audio fingerprints; duplicate files can be moved directly to the trash; undo is supported.
+- **Low-quality song detection**: batch-detects and removes low-quality songs.
+- **Data repair**: repairs audio files with malformed formats.
 - **fnOS Music integration**: favorite / unfavorite, playlist management (create, delete, add, move), list search with scroll-based preloading, backup and import of playlists and favorites.
 - **Operation history**: every edit, scrape and organize operation is recorded and can be undone in one step.
 
@@ -28,40 +24,23 @@ Supported formats: MP3, FLAC, DSF/DFF/APE, WMA, M4A, OGG, WAV, AIF/AIFF.
 
 <!-- Screenshot placeholders: insert UI screenshots here (recommended location: docs/screenshots/) -->
 
-<!-- Library view: ![Library view](docs/screenshots/library.png) -->
+Library view: ![Library view](docs/screenshots/library.png)
 
-<!-- Edit dialog: ![Edit dialog](docs/screenshots/edit.png) -->
+Edit dialog: ![Edit dialog](docs/screenshots/edit.png)
 
-<!-- Player view: ![Player view](docs/screenshots/player.png) -->
+Player view: ![Player view](docs/screenshots/player.png)
 
-<!-- Settings page: ![Settings page](docs/screenshots/settings.png) -->
+Settings page: ![Settings page](docs/screenshots/settings.png)
 
 ## Running
 
-Just build with the repo's `build.sh` (see the Development section):
+Just build with the repo's `build.sh`:
 
 ```bash
 ./build.sh
 ```
 
 This produces `musicassistant-x86.fpk` and `musicassistant-arm.fpk`, which can be installed directly as fnOS native apps.
-
-### Common options
-
-```text
---root PATH              music root; repeatable
---port HOST:PORT         listen TCP address
---socket FILE            listen on a Unix socket (fnOS gateway mode)
---base-url /app/name     route base path (fnOS gatewayPrefix)
---data-dir DIR           database and cache directory
---provider qq,kugou      provider order
---overwrite missing      missing | all | replace
---fnmusic-url URL        fnOS Music address
---fnmusic-user USER      fnOS Music account
---fnmusic-pass PASS      fnOS Music password
-```
-
-Run `./musicassistant --help` for the full option list.
 
 ## Development
 
