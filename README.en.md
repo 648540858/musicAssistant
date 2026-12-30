@@ -78,9 +78,9 @@ BUILD_WEB=1 ./build.sh # rebuild the frontend with npm first (default: tracked w
 
 Produces `musicassistant-x86.fpk` and `musicassistant-arm.fpk`; binaries are written to `build/bin/<arch>/musicassistant` (gitignored, `prebuilt/` is not overwritten). Binaries are fully statically linked (`-linkmode external -extldflags "-static"`), so they do not depend on the target's glibc version.
 
-Toolchain: `go`, `gcc`, `g++`, `pkg-config`, and static C libraries (Debian/Ubuntu: `libc6-dev`; openSUSE: `glibc-devel-static`; Fedora: `glibc-static`); arm builds also need aarch64 cross `gcc`/`g++` with static libraries (on SUSE: `cross-aarch64-gcc16` + `cross-aarch64-glibc-devel`; `aarch64-linux-gnu-gcc` / `aarch64-suse-linux-gcc` are auto-detected, or override with `ARM_CC`/`ARM_CXX`).
+Environment dependencies: `go`, `gcc`/`g++` (CGO), `pkg-config`, and static C libraries; arm builds also need an aarch64 cross `gcc`/`g++`.
 
-If the build environment for an architecture is missing, `./build.sh` skips that architecture and prints installation commands for SUSE/openSUSE, Fedora, Debian and Ubuntu instead of falling back to `prebuilt/`. To package prebuilt binaries explicitly, run `./build.sh --prebuilt [all|x86|arm]`.
+If the build environment for an architecture is missing, `./build.sh` skips it and prints the installation commands.
 
 To upgrade the C dependencies, optionally run `./scripts/build-cdeps.sh [all|amd64|arm64]` to rebuild `third_party/` from pinned source tarballs (not needed for normal packaging).
 
