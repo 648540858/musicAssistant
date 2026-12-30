@@ -1,4 +1,6 @@
 # 构建产物与发布包
+/build/
+/.cache/cdeps/
 /musicassistant/
 *.fpk
 /musicassistant

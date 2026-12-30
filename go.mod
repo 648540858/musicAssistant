@@ -2,11 +2,13 @@ module musicassistant
 
 go 1.27
 
-require modernc.org/sqlite v1.23.1
+require (
+	github.com/asticode/go-astiav v0.43.0
+	github.com/asticode/go-astikit v0.42.0
+	modernc.org/sqlite v1.23.1
+)
 
 require (
-	github.com/asticode/go-astiav v0.43.0 // indirect
-	github.com/asticode/go-astikit v0.42.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.3.0 // indirect
 	github.com/kballard/go-shellquote v0.0.0-20180428030007-95032a82bc51 // indirect

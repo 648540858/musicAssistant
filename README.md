@@ -79,13 +79,23 @@ go build -o musicassistant ./cmd/musicassistant
 
 ### 构建 fpk
 
+仓库自带全部 C 依赖（`third_party/`：FFmpeg n9.0、libopus 1.5.2、Chromaprint 1.5.1 的头文件与 x86_64/aarch64 静态库），默认在本机用 Go + gcc(CGO) 直接编译并打包，不依赖 Docker、外部目录或 `fnpack`（缺失时自动改用手工打包）：
+
 ```bash
-./build.sh            # 同时构建 x86 与 arm
+./build.sh            # 编译并打包 x86 + arm
 ./build.sh x86
 ./build.sh arm
+./build.sh --prebuilt # 不编译，直接用 prebuilt/ 产物打包
+BUILD_WEB=1 ./build.sh # 先 npm 构建前端再打包（默认复用已入库的 webdist）
 ```
 
-产出 `musicassistant-x86.fpk` 与 `musicassistant-arm.fpk`。
+产出 `musicassistant-x86.fpk` 与 `musicassistant-arm.fpk`，编译产物位于 `build/bin/<arch>/musicassistant`（已 gitignore，不覆盖 `prebuilt/`）。二进制全静态链接（`-linkmode external -extldflags "-static"`），不依赖目标机 glibc 版本。
+
+所需工具链：`go`、`gcc`、`g++`、`pkg-config` 及静态 C 库（Debian/Ubuntu：`libc6-dev`；openSUSE：`glibc-devel-static`；Fedora：`glibc-static`）；构建 arm 另需 aarch64 交叉 `gcc`/`g++` 及对应静态库（SUSE 下为 `cross-aarch64-gcc16` + `cross-aarch64-glibc-devel`，可自动识别 `aarch64-linux-gnu-gcc` / `aarch64-suse-linux-gcc`，也可用 `ARM_CC`/`ARM_CXX` 覆盖）。
+
+缺少对应架构的编译环境时，`./build.sh` 会跳过该架构并直接打印 SUSE/openSUSE、Fedora、Debian、Ubuntu 的安装命令，不会自动回退到 `prebuilt/`；如需直接打包预构建产物，请显式运行 `./build.sh --prebuilt [all|x86|arm]`。
+
+升级 C 依赖时可选择性运行 `./scripts/build-cdeps.sh [all|amd64|arm64]` 从固定版本源码重建 `third_party/`（日常打包无需运行）。
 
 ---
 

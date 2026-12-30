@@ -67,17 +67,16 @@ export const useSongsStore = defineStore('songs', () => {
 
   // fetchPage(append)：追加一页（append=true）或从 offset=0 重载（false）。
   // 照抄原实现语义：seq 防陈旧、listLoading 锁、X-Total-Count 取总数、setStatus 文案。
+  // 与原版差异：整表重载不先行清空列表，响应到达后原子替换为新第一页——
+  // 防止在途卡片点击（播放/编辑）被重载吞掉（旧缺陷：点播放只刷新列表不播放）。
   async function fetchPage(append) {
     if (append && listLoading.value) return null
     if (!append) {
       listSeq.value++
-      songs.value = []
-      visiblePaths.value = []
-      loadedCount.value = 0
-      totalCount.value = 0
       loadError.value = ''
     }
     const seq = listSeq.value
+    const isReload = !append
     listLoading.value = true
     try {
       const res = await fetchJsonWithTimeout('/api/songs?' + buildArgs(append ? loadedCount.value : 0))
@@ -86,14 +85,28 @@ export const useSongsStore = defineStore('songs', () => {
       if (seq !== listSeq.value) return null // 陈旧响应（期间发生了 reload）
       const list = Array.isArray(rows) ? rows : []
       if (!isNaN(tc)) totalCount.value = tc
-      for (const s of list) {
-        songs.value.push(s)
-        if (s.path) {
-          visiblePaths.value.push(s.path)
-          songCache.value[s.path] = s // 照抄 web.go:4010：列表渲染循环填充 songCache（编辑/播放器/删除复用）
+      else if (isReload) totalCount.value = 0 // 照抄原重载语义：header 缺失时总数回落到已加载条数（下方 loadedCount 兜底）
+      if (isReload) {
+        // 整表重载：响应到达后整体替换（请求期间旧列表保持可见，卡片点击不被吞）
+        songs.value = list
+        visiblePaths.value = []
+        for (const s of list) {
+          if (s.path) {
+            visiblePaths.value.push(s.path)
+            songCache.value[s.path] = s // 照抄 web.go:4010：列表渲染循环填充 songCache（编辑/播放器/删除复用）
+          }
         }
+        loadedCount.value = list.length
+      } else {
+        for (const s of list) {
+          songs.value.push(s)
+          if (s.path) {
+            visiblePaths.value.push(s.path)
+            songCache.value[s.path] = s // 照抄 web.go:4010：列表渲染循环填充 songCache（编辑/播放器/删除复用）
+          }
+        }
+        loadedCount.value += list.length
       }
-      loadedCount.value += list.length
       if (loadedCount.value > totalCount.value) totalCount.value = loadedCount.value
       listLoading.value = false
       if (loadedCount.value >= totalCount.value) setStatus('共 ' + totalCount.value + ' 首')

@@ -1,6 +1,7 @@
 <script setup>
 // 页头（.hdr 骨架照抄 internal/app/web.go body() 1918-1936 区段）。
-// 搜索框：Enter/change 触发 reload（照抄原 #q 的 onchange/onkeydown Enter 语义，js:7893-7900）。
+// 搜索框：Enter（显式操作）总是 reload；失焦 change 仅当 query 与上次已应用值不同才 reload。
+// 修复：回车搜索后点击卡片时失焦触发 change → 重复 reload 吞掉点击（只刷新不播放）的缺陷。
 // 排序/筛选：CustomSelect（原 initSortSelect/initCustomSelect('filterControl')，选项点击 → reloadSongs）。
 // 歌手按钮/文件夹按钮只 emit 事件（左侧侧栏属后续移植域）；歌手 chip 显示当前筛选 + 清除。
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
@@ -50,15 +51,28 @@ const filterModel = computed({
   },
 })
 
-// 搜索框 v-model 绑定 store.query；重载仅在 change/Enter 时触发（照抄原语义）
+// 搜索框 v-model 绑定 store.query。
+// appliedQuery 记录上次已应用搜索的 query（trim 匹配，与 buildArgs 一致）：
+// Enter 总是重载；失焦 change 仅在 query 变化时重载（回车后失焦不再重复重载）。
+let appliedQuery = null
 const q = computed({
   get: () => store.query,
   set: (v) => { store.query = String(v || '') },
 })
-function onSearchChange() { store.reload() }
+function onSearchEnter() {
+  appliedQuery = String(store.query || '').trim()
+  store.reload()
+}
+function onSearchBlurChange() {
+  const v = String(store.query || '').trim()
+  if (appliedQuery !== null && v === appliedQuery) return // 上次已应用搜索后失焦（query 未变），跳过重复重载
+  appliedQuery = v
+  store.reload()
+}
 function clearSearch() {
   if (!store.query) return
   store.query = ''
+  appliedQuery = ''
   store.reload()
 }
 function refreshList() {
@@ -111,7 +125,7 @@ onBeforeUnmount(() => {
       <span class="search-icon">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
       </span>
-      <input id="q" v-model="q" class="input" placeholder="搜索歌 / 歌手 / 专辑 / 路径" @change="onSearchChange" @keydown.enter.prevent="onSearchChange" @keydown.esc.prevent="clearSearch" />
+      <input id="q" v-model="q" class="input" placeholder="搜索歌 / 歌手 / 专辑 / 路径" @change="onSearchBlurChange" @keydown.enter.prevent="onSearchEnter" @keydown.esc.prevent="clearSearch" />
       <button v-if="q" class="search-clear-btn" type="button" title="清空搜索" aria-label="清空搜索" @click="clearSearch"><i class="iconfont ri-close-line"></i></button>
       <button id="scrollTopBtn" class="scroll-top-btn" :class="{ hidden: !showScrollTop }" type="button" title="回到顶部" aria-label="回到顶部" @click="scrollTop">
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></svg>

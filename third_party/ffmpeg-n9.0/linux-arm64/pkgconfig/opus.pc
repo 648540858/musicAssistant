@@ -1,0 +1,16 @@
+# Opus codec reference implementation pkg-config file
+
+prefix=${pcfiledir}/..
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: Opus
+Description: Opus IETF audio codec (floating-point build)
+URL: https://opus-codec.org/
+Version: 1.5.2
+Requires:
+Conflicts:
+Libs: -L${libdir} -lopus -lm
+Libs.private: -lm
+Cflags: -I${includedir}/opus

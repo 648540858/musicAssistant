@@ -4,7 +4,7 @@ package fingerprint
 
 /*
 #cgo CFLAGS: -I${SRCDIR}
-#cgo LDFLAGS: -lchromaprint -Wl,-Bstatic -lstdc++ -Wl,-Bdynamic -lm
+#cgo LDFLAGS: -lchromaprint -lstdc++ -lm
 #include <stdint.h>
 #include <stdlib.h>
 #include "chromaprint.h"

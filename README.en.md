@@ -79,13 +79,23 @@ Run `./musicassistant --help` for the full option list.
 
 ### Build fpk
 
+All C dependencies are vendored in `third_party/` (FFmpeg n9.0, libopus 1.5.2, Chromaprint 1.5.1 headers plus x86_64/aarch64 static libraries). By default the build compiles locally with Go + gcc (CGO) and packages the `.fpk` — no Docker, external paths, or `fnpack` required (falls back to the same manual packaging layout when `fnpack` is missing):
+
 ```bash
-./build.sh            # builds both x86 and arm
+./build.sh             # compile and package x86 + arm
 ./build.sh x86
 ./build.sh arm
+./build.sh --prebuilt  # package prebuilt/ binaries without compiling
+BUILD_WEB=1 ./build.sh # rebuild the frontend with npm first (default: tracked webdist)
 ```
 
-Produces `musicassistant-x86.fpk` and `musicassistant-arm.fpk`.
+Produces `musicassistant-x86.fpk` and `musicassistant-arm.fpk`; binaries are written to `build/bin/<arch>/musicassistant` (gitignored, `prebuilt/` is not overwritten). Binaries are fully statically linked (`-linkmode external -extldflags "-static"`), so they do not depend on the target's glibc version.
+
+Toolchain: `go`, `gcc`, `g++`, `pkg-config`, and static C libraries (Debian/Ubuntu: `libc6-dev`; openSUSE: `glibc-devel-static`; Fedora: `glibc-static`); arm builds also need aarch64 cross `gcc`/`g++` with static libraries (on SUSE: `cross-aarch64-gcc16` + `cross-aarch64-glibc-devel`; `aarch64-linux-gnu-gcc` / `aarch64-suse-linux-gcc` are auto-detected, or override with `ARM_CC`/`ARM_CXX`).
+
+If the build environment for an architecture is missing, `./build.sh` skips that architecture and prints installation commands for SUSE/openSUSE, Fedora, Debian and Ubuntu instead of falling back to `prebuilt/`. To package prebuilt binaries explicitly, run `./build.sh --prebuilt [all|x86|arm]`.
+
+To upgrade the C dependencies, optionally run `./scripts/build-cdeps.sh [all|amd64|arm64]` to rebuild `third_party/` from pinned source tarballs (not needed for normal packaging).
 
 ---
 

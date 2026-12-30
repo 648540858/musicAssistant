@@ -1,0 +1,14 @@
+prefix=${pcfiledir}/..
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: libavfilter
+Description: FFmpeg audio/video filtering library
+Version: 12.1.100
+Requires: libswresample >= 7.1.100, libavutil >= 61.1.100
+Requires.private: 
+Conflicts:
+Libs: -L${libdir} -lavfilter -pthread -lm -latomic
+Libs.private: 
+Cflags: -I${includedir}
