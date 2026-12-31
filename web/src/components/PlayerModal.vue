@@ -2,7 +2,7 @@
 // 播放器弹窗（原 internal/app/web.go renderPlayerView js:5317-5563 + renderPlayerStateView js:5060-5065 移植）。
 // .player-modal > .player-box#playerBody；拖拽手柄 .player-topbar（useModalDrag 全局委托已覆盖）。
 // 三态：loadingText（加载态）/ errorText（错误态）/ data（完整视图）。
-// 歌词行点击跳时间、自动居中滚动（lyricScrollTick 驱动）、手动滚动暂停跟随（停止滚动 1s 后恢复）。
+// 歌词行点击跳时间、自动居中滚动（lyricScrollTick 驱动）、手动滚动暂停跟随（停止滚动 5s 后自动交还自动控制）。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { useFnMusicStore } from '../stores/fnmusic.js'

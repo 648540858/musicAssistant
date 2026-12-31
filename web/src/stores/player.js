@@ -18,7 +18,7 @@ import { MaopEngine } from '../audio/engine.js'
 import { NativeAudioEngine } from '../audio/nativeEngine.js'
 import { createPlaybackLock } from '../audio/playbackLock.js'
 
-const PLAYER_LYRIC_MANUAL_SCROLL_MS = 1000 // 手动滚动停止 1s 后恢复歌词自动跟随
+const PLAYER_LYRIC_MANUAL_SCROLL_MS = 5000 // 手动滚动停止 5s 后恢复歌词自动跟随
 const LYRIC_OFFSET_KEY = 'ma_player_lyric_offsets_v1' // 原 js:5480
 
 // 跨域钩子注册表（null=域未移植，相关按钮不渲染）
@@ -461,7 +461,7 @@ export const usePlayerStore = defineStore('player', () => {
     const changed = idx !== lyricActive.value
     lyricActive.value = idx
     if (force) manualScrollTs.value = 0 // 用户主动跳转（进度条/快进快退/调整偏移）时恢复跟随
-    // 手动滚动期间暂停自动拉回；停止手动滚动 1s 后恢复跟随当前播放行
+    // 手动滚动期间暂停自动拉回；停止手动滚动 5s 后自动交还控制，恢复跟随当前播放行
     if (manualScrollTs.value && (Date.now() - manualScrollTs.value) < PLAYER_LYRIC_MANUAL_SCROLL_MS) return
     if (manualScrollTs.value) manualScrollTs.value = 0
     if (idx >= 0) lyricScrollTick.value++ // 组件据此执行居中滚动
