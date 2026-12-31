@@ -11,6 +11,6 @@ URL: https://opus-codec.org/
 Version: 1.5.2
 Requires:
 Conflicts:
-Libs: -L${libdir} -lopus -lm
+Libs: -L${libdir} -lopus
 Libs.private: -lm
 Cflags: -I${includedir}/opus

@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/..
+exec_prefix=${prefix}
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: lame
+Description: LAME MP3 encoding library
+Version: 3.100
+Libs: -L${libdir} -lmp3lame -lm
+Cflags: -I${includedir}

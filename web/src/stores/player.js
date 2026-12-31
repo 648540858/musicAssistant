@@ -15,6 +15,7 @@ import { appConfirm, appAlert, appDialogChecked } from '../composables/useDialog
 import { parseLyricsForView, shiftLyricsTimestamps, fmtAudioTime, fmtBytes } from '../utils/format.js'
 import { useSongsStore } from './songs.js'
 import { MaopEngine } from '../audio/engine.js'
+import { NativeAudioEngine } from '../audio/nativeEngine.js'
 import { createPlaybackLock } from '../audio/playbackLock.js'
 
 const PLAYER_LYRIC_MANUAL_SCROLL_MS = 1000 // 手动滚动停止 1s 后恢复歌词自动跟随
@@ -54,14 +55,19 @@ export const usePlayerStore = defineStore('player', () => {
   const scrapeSavedPath = ref('') // playerScrapeSavedPath（js:5050）
   const saveBusy = ref(false) // 保存中（playerSaveBtn disabled）
   const deleteBusy = ref(false) // 当前歌曲删除中
+  const playbackMode = ref('maop') // 当前播放模式：'maop'=WebCodecs Opus 流；'native'=<audio> 回退（非安全环境/无 WebCodecs）
+  const nativeRoute = ref('') // native 模式下当前取流方式：'direct'=原始文件直出；'mp3'=MP3 转码流
 
   // ---- 非响应式内部 ----
-  let engine = null
+  let engine = null // 当前活跃引擎（maopEngine 或 nativeEngine）
+  let maopEngine = null
+  let nativeEngine = null
   let playbackLock = null
   let opusChecked = false // WebCodecs opus 解码支持已检测（首次播放前异步完成）
-  let opusSupported = true // 检测结果；不支持时播放入口拦截并弹窗
-  let unsupportedDialogShown = false // 弹窗去重：同一次不支持期间不重复弹窗
-  let insecureDialogShown = false // 非安全环境提示弹窗去重（用户关闭后可再次触发）
+  let opusSupported = true // 检测结果；不支持时回落到 native 引擎
+  const forceMp3Paths = new Set() // 原生直出失败后已降级为 MP3 的 path（每曲仅降级一次）
+  const canPlayCache = new Map() // MIME → canPlayType 结果缓存
+  let insecureToastShown = false // 非安全环境一次性提示去重
   let streamActive = false // 当前是否有活跃流（可 resume）；页面离开销毁后为 false
   let audioUrl = '' // 当前流的完整 URL（恢复/seek 时重建）
   let recoveryAttempts = 0
@@ -148,6 +154,10 @@ export const usePlayerStore = defineStore('player', () => {
   function previewBitrateLabel() {
     const d = data.value
     const b = (d && d.previewBitrate) || 96
+    if (playbackMode.value === 'native') {
+      if (nativeRoute.value !== 'mp3') return '原生直出播放原始音频（不转码，不修改原始音频）'
+      return '播放使用 ' + b + 'kbps MP3 转码流（自动缓存加速，不修改原始音频）'
+    }
     return '播放使用 ' + b + 'kbps Opus 流（自动缓存加速，不修改原始音频）'
   }
 
@@ -161,52 +171,156 @@ export const usePlayerStore = defineStore('player', () => {
     return 0
   }
 
-  // MAOP 流 URL：start 为 seek 起点（毫秒，后端按 20ms 包网格对齐）。
+  // 浏览器可原生直出的格式（格式→MIME）；DSD/APE/WMA 支持不可靠，始终走 MP3 转码。
+  const NATIVE_MIME = {
+    mp3: 'audio/mpeg', flac: 'audio/flac', m4a: 'audio/mp4', m4b: 'audio/mp4', mp4: 'audio/mp4',
+    ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav', aac: 'audio/aac', aif: 'audio/aiff', aiff: 'audio/aiff',
+  }
+  const NEVER_DIRECT = { dsf: 1, dff: 1, ape: 1, wma: 1 }
+
+  function canPlayMime(mime) {
+    if (canPlayCache.has(mime)) return canPlayCache.get(mime)
+    let ok = false
+    try {
+      const a = document.createElement('audio')
+      ok = !!(a.canPlayType && a.canPlayType(mime))
+    } catch (e) { ok = false }
+    canPlayCache.set(mime, ok)
+    return ok
+  }
+
+  // native 模式取流方式：浏览器可原生播放且未被降级 → direct；否则 mp3 转码流。
+  function nativeSourceFor(path) {
+    if (forceMp3Paths.has(path)) return { route: 'mp3', mime: 'audio/mpeg' }
+    const ext = String(path || '').split('.').pop().toLowerCase()
+    const mime = NATIVE_MIME[ext] || ''
+    if (mime && !NEVER_DIRECT[ext] && canPlayMime(mime)) return { route: 'direct', mime }
+    return { route: 'mp3', mime: 'audio/mpeg' }
+  }
+
+  // 播放 URL：start 为 seek 起点（毫秒；Opus/MP3 流由后端按 20ms 网格对齐）。
+  // - maop：/api/audio（Opus/MAOP 流）
+  // - native+direct：/api/audioNative（原始文件直出，支持 Range，浏览器内可直接 seek）
+  // - native+mp3：/api/audio?fmt=mp3（MP3 转码流）
   function audioUrlFor(path, startMs) {
+    if (playbackMode.value === 'native') {
+      if (nativeRoute.value !== 'mp3') return base + '/api/audioNative?path=' + encodeURIComponent(path)
+      const u = base + '/api/audio?path=' + encodeURIComponent(path) + '&fmt=mp3'
+      return startMs > 0 ? (u + '&start=' + Math.round(startMs)) : u
+    }
     const u = base + '/api/audio?path=' + encodeURIComponent(path)
     return startMs > 0 ? (u + '&start=' + Math.round(startMs)) : u
+  }
+
+  // 播放模式判定：非安全上下文（普通 HTTP 局域网地址）WebCodecs 不可用 → native；
+  // 安全上下文检测 WebCodecs Opus 解码能力：支持 → maop，否则 → native。
+  async function resolvePlaybackMode() {
+    if (!isSecureContext()) return 'native'
+    if (!opusChecked) {
+      await MaopEngine.checkOpusSupport().then((ok) => {
+        opusChecked = true
+        opusSupported = ok
+      }).catch(() => { opusChecked = true; opusSupported = false })
+    }
+    return opusSupported ? 'maop' : 'native'
+  }
+
+  // 选择当前引擎：停用另一引擎并同步音量。
+  function selectEngine(mode) {
+    playbackMode.value = mode
+    const want = (mode === 'native') ? nativeEngine : maopEngine
+    if (engine === want) return engine
+    if (engine) {
+      try { engine.stop() } catch (e) { /* noop */ }
+      try { engine.pause() } catch (e) { /* noop */ }
+    }
+    engine = want
+    if (engine) { try { engine.setVolume(volume.value) } catch (e) { /* noop */ } }
+    return engine
+  }
+
+  // 打开歌曲前确定播放模式与取流方式（可能需要等待 opus 能力检测）。
+  async function preparePlaybackRoute(path) {
+    const mode = await resolvePlaybackMode()
+    selectEngine(mode)
+    if (mode === 'native') nativeRoute.value = nativeSourceFor(path).route
+    else nativeRoute.value = ''
+  }
+
+  function streamFlag() {
+    return playbackMode.value !== 'native' || nativeRoute.value === 'mp3'
+  }
+
+  function attachEngineHandlers(eng, kind) {
+    eng.onReady = () => {
+      if (engine !== eng) return
+      loading.value = false
+      recoveryAttempts = 0
+      if (eng.playing) paused.value = false
+    }
+    eng.onError = (msg, errKind) => handleEngineError(kind, msg, errKind)
+  }
+
+  // 引擎错误统一处理：能力类错误自动切换到回退路径；原生直出失败降级 MP3 转码（每曲一次）；
+  // 网络类中断自动恢复（至多 2 次，从当前位置重新开流）；4xx / 格式不支持为确定性错误不重试。
+  function handleEngineError(kind, msg, errKind) {
+    loading.value = false
+    paused.value = true
+    if (kind === 'maop' && /解码器不可用|不支持的解码输出格式/.test(msg)) {
+      opusChecked = true
+      opusSupported = false
+      const p = currentAudioPath.value
+      if (p) {
+        selectEngine('native')
+        nativeRoute.value = nativeSourceFor(p).route
+        hint.value = 'WebCodecs 不可用，已切换为原生播放'
+        loading.value = true
+        endedHandled = false
+        const t = curTime.value
+        startPlayback(audioUrlFor(p, Math.round(t * 1000)), t)
+        return
+      }
+    }
+    if (kind === 'native' && errKind === 'unsupported' && playbackMode.value === 'native' && nativeRoute.value === 'direct') {
+      const p = currentAudioPath.value
+      if (p && !forceMp3Paths.has(p)) {
+        forceMp3Paths.add(p)
+        nativeRoute.value = 'mp3'
+        hint.value = '原始文件无法直接播放，已切换为 MP3 转码播放'
+        loading.value = true
+        endedHandled = false
+        const t = engine ? engine.position() : curTime.value
+        startPlayback(audioUrlFor(p, Math.round(t * 1000)), t)
+        return
+      }
+    }
+    if (currentAudioPath.value && errKind !== 'unsupported' && recoveryAttempts < 2 && !/^HTTP 4/.test(msg)) {
+      recoveryAttempts++
+      const t = engine ? engine.position() : curTime.value
+      hint.value = '音频连接中断，正在恢复播放...'
+      loading.value = true
+      endedHandled = false
+      startPlayback(audioUrlFor(currentAudioPath.value, Math.round(t * 1000)), t)
+      return
+    }
+    hint.value = '播放失败: ' + msg
+    queryAudioError()
   }
 
   // ---- 初始化：创建引擎 + 100ms 位置 tick（替代原 <audio> 事件绑定）----
   // 幂等：重复调用不会覆盖 engine 导致旧引擎泄漏。
   function init() {
     if (engine) return
-    engine = new MaopEngine()
-    // 真实能力检测（AudioDecoder.isConfigSupported opus）：异步进行，不阻塞页面加载；
-    // 首次播放入口会等待检测完成，不支持时弹窗提示而不发起流请求。
+    maopEngine = new MaopEngine()
+    nativeEngine = new NativeAudioEngine()
+    attachEngineHandlers(maopEngine, 'maop')
+    attachEngineHandlers(nativeEngine, 'native')
+    engine = maopEngine // 初始引擎；实际模式在 preparePlaybackRoute 中按环境确定
+    // 真实能力检测（AudioDecoder.isConfigSupported opus）：异步进行，不阻塞页面加载。
     MaopEngine.checkOpusSupport().then((ok) => {
       opusChecked = true
       opusSupported = ok
     }).catch(() => { opusChecked = true; opusSupported = false })
-    engine.onReady = () => {
-      loading.value = false
-      recoveryAttempts = 0
-      if (engine.playing) paused.value = false
-    }
-    engine.onError = (msg) => {
-      loading.value = false
-      paused.value = true
-      // 解码器能力类错误（不可用/格式不支持）：重试无意义，直接弹窗提示不支持。
-      if (/解码器不可用|不支持的解码输出格式/.test(msg)) {
-        opusChecked = true
-        opusSupported = false
-        hint.value = '当前浏览器不支持 WebCodecs Opus 音频解码，请更换支持的浏览器'
-        showOpusUnsupportedDialog()
-        return
-      }
-      // 网络类中断自动恢复（至多 2 次，从当前位置重新开流）；4xx 为确定性错误不重试
-      if (currentAudioPath.value && recoveryAttempts < 2 && !/^HTTP 4/.test(msg)) {
-        recoveryAttempts++
-        const t = engine.position()
-        hint.value = '音频连接中断，正在恢复播放...'
-        loading.value = true
-        endedHandled = false
-        startPlayback(audioUrlFor(currentAudioPath.value, Math.round(t * 1000)), t)
-        return
-      }
-      hint.value = '播放失败: ' + msg
-      queryAudioError()
-    }
     playbackLock = createPlaybackLock({
       onTakenOver: () => {
         // 其他页面开始/恢复播放：本页自动暂停（不关闭流，用户可手动抢回）
@@ -227,16 +341,9 @@ export const usePlayerStore = defineStore('player', () => {
     if (!tickTimer) tickTimer = setInterval(playerTick, 100)
   }
 
-  // WebCodecs opus 不支持提示（弹窗去重；用户关闭后可再次触发）。
-  function showOpusUnsupportedDialog() {
-    if (unsupportedDialogShown) return
-    unsupportedDialogShown = true
-    appAlert('当前浏览器不支持 WebCodecs Opus 音频解码。音乐助手通过 WebCodecs 的 AudioDecoder 解码 Opus 音频流，建议使用最新 Chrome/Edge，或支持 WebCodecs Opus 的 Safari/新版 Firefox。', { title: '当前浏览器不支持音频播放' }).finally(() => { unsupportedDialogShown = false })
-  }
-
-  // 安全环境检测：WebCodecs 解码器仅在安全上下文（HTTPS / localhost / 本机地址）中可获取，
-  // 非安全上下文（普通 HTTP 局域网地址）播放必然失败。isSecureContext 为标准标志，
-  // 老环境无此标志时按协议/主机名兜底判断；无法判断时按安全处理（放行）。
+  // 安全环境检测：WebCodecs 解码器仅在安全上下文（HTTPS / localhost / 本机地址）中可获取；
+  // 非安全上下文（普通 HTTP 局域网地址）自动使用 native 回退播放。
+  // isSecureContext 为标准标志，老环境无此标志时按协议/主机名兜底判断。
   function isSecureContext() {
     if (typeof window !== 'undefined' && typeof window.isSecureContext === 'boolean') return window.isSecureContext
     try {
@@ -246,46 +353,21 @@ export const usePlayerStore = defineStore('player', () => {
     } catch (e) { return true }
   }
 
-  // 非安全环境提醒（弹窗去重；用户关闭后可再次触发）。
-  function showInsecureContextDialog() {
-    if (insecureDialogShown) return
-    insecureDialogShown = true
-    appAlert('当前环境为非安全上下文（HTTP 访问），无法获取 WebCodecs 音频解码器，播放会失败。请通过 HTTPS 或本机地址（localhost / 127.0.0.1）访问音乐助手后再播放。', { title: '需要安全环境播放' }).finally(() => { insecureDialogShown = false })
-  }
-
-  // 播放页入口预检：非安全环境时立即提醒（页面本身不拦截；播放入口另有硬拦截）。
+  // 播放页入口提示：非安全环境自动使用原生回退播放，仅一次性非阻塞提示（不再弹窗拦截）。
   function warnIfInsecureContext() {
-    if (!isSecureContext()) showInsecureContextDialog()
+    if (isSecureContext() || insecureToastShown) return
+    insecureToastShown = true
+    setStatus('当前为非安全环境，已使用原生播放模式')
+    showToast('当前为非安全环境，已自动切换为原生播放')
   }
 
   // 所有进入播放意图的入口统一走此包装：先抢占跨页面播放权，再开流。
-  // 非安全环境：不开流、弹窗提醒需要安全环境播放。
-  // opus 支持检测未完成时等待；不支持时不开流、弹窗提示并清理加载态。
-  async function startPlayback(url, startSec) {
+  // 模式（maop/native）与环境（非安全上下文/无 WebCodecs）已在准备阶段决定，不再硬拦截。
+  function startPlayback(url, startSec) {
     if (!engine) return
-    if (!isSecureContext()) {
-      loading.value = false
-      paused.value = true
-      hint.value = '当前为非安全环境，无法获取 WebCodecs 解码器，请通过 HTTPS 或本机地址访问'
-      showInsecureContextDialog()
-      return
-    }
-    if (!opusChecked) {
-      await MaopEngine.checkOpusSupport().then((ok) => {
-        opusChecked = true
-        opusSupported = ok
-      }).catch(() => { opusChecked = true; opusSupported = false })
-    }
-    if (!opusSupported) {
-      loading.value = false
-      paused.value = true
-      hint.value = '当前浏览器不支持 WebCodecs Opus 音频解码，请更换支持的浏览器'
-      showOpusUnsupportedDialog()
-      return
-    }
     if (playbackLock) playbackLock.claim()
     streamActive = true
-    engine.start(url, startSec)
+    engine.start(url, startSec, { stream: streamFlag() })
   }
 
   function claimPlayback() {
@@ -334,6 +416,10 @@ export const usePlayerStore = defineStore('player', () => {
       try { engine.destroy() } catch (e) { /* noop */ }
       engine = null
     }
+    if (maopEngine) { try { maopEngine.destroy() } catch (e) { /* noop */ } }
+    if (nativeEngine) { try { nativeEngine.destroy() } catch (e) { /* noop */ } }
+    maopEngine = null
+    nativeEngine = null
     streamActive = false
     paused.value = true
     loading.value = false
@@ -718,10 +804,12 @@ export const usePlayerStore = defineStore('player', () => {
       }
       capturePlayerBase(data.value)
       if (j.song) songsStore.cacheSong(path, j.song)
-      engine.stop() // 中断上一首的流/解码器
+      currentAudioPath.value = path
+      await preparePlaybackRoute(path) // 非安全环境/无 WebCodecs → native 回退；否则 maop
+      if (s !== seq.value) return
+      if (engine) engine.stop() // 中断上一首的流/解码器
       recoveryAttempts = 0
       endedHandled = false
-      currentAudioPath.value = path
       audioUrl = audioUrlFor(path, 0)
       startPlayback(audioUrl, 0)
       loading.value = true
@@ -805,27 +893,32 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  // seek 统一入口：按目标秒重新开流（后端 start 参数定位，缓存命中时极快）。
+  // seek 统一入口：Opus/MP3 流按目标秒重新开流（后端 start 参数定位，缓存命中时极快）；
+  // 原生直出（浏览器可 seek 的原始文件）直接设置 currentTime，不重建请求。
   function seekTo(t) {
     if (!engine || !currentAudioPath.value) return
     const dur = playerDuration()
     let target = Math.max(0, Number(t) || 0)
     if (dur > 0 && target > dur) target = dur
     const wasPlaying = engine.playing
-    // 不支持 opus 时暂停中 seek 也不开流（静默分支同样拦截）。
-    if (!opusSupported && opusChecked) {
-      hint.value = '当前浏览器不支持 WebCodecs Opus 音频解码，请更换支持的浏览器'
-      showOpusUnsupportedDialog()
-      return
+    endedHandled = false
+    if (playbackMode.value === 'native' && nativeRoute.value === 'direct') {
+      const ok = engine.seek ? engine.seek(target) : false
+      if (ok) {
+        streamActive = true
+        curTime.value = target
+        updateProgress()
+        updateLyricHighlight(true)
+        return
+      }
     }
     const startMs = Math.round(target * 1000)
     audioUrl = audioUrlFor(currentAudioPath.value, startMs)
-    endedHandled = false
     if (wasPlaying) {
       startPlayback(audioUrl, target)
     } else {
       streamActive = true
-      engine.start(audioUrl, target)
+      engine.start(audioUrl, target, { stream: streamFlag() })
       engine.pause() // 暂停中 seek：保持暂停（新流静默待恢复）
     }
     curTime.value = target
@@ -1002,6 +1095,7 @@ export const usePlayerStore = defineStore('player', () => {
     open, minimized, isPlayerMode, data, seq, lyrics, lyricActive, manualScrollTs,
     lyricScrollTick, seeking, loading, openingPath, tab, curTime, duration, seekPct,
     currentAudioPath, queue, playlistOpen, volume, hint, errorText, loadingText,
+    playbackMode, nativeRoute,
     fromEdit, scrapeSavedPath, saveBusy, deleteBusy,
     hasCover, coverSrc, hasTimedLyrics, canSave, playbarVisible, paused,
     titleText, artistText, albumText, prevPath, nextPath, bitrateLabel,

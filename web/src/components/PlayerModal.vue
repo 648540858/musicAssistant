@@ -27,7 +27,12 @@ const fmtBadge = computed(() => {
 })
 const bitrateBadge = computed(() => {
   const d = playerStore.data || {}
-  return (d.previewBitrate || 96) + 'kbps 播放'
+  const b = d.previewBitrate || 96
+  // 非安全环境/无 WebCodecs 时使用原生回退：直出原始文件或 MP3 转码流
+  if (playerStore.playbackMode === 'native') {
+    return playerStore.nativeRoute === 'mp3' ? (b + 'kbps MP3 转码') : '原生直出'
+  }
+  return b + 'kbps Opus'
 })
 const coverBadge = computed(() => playerStore.hasCover ? '有封面' : '无封面')
 const lyricsBadge = computed(() => {
@@ -54,7 +59,7 @@ watch(() => playerStore.open, (v) => {
     const body = document.getElementById('playerBody')
     resetDragOnShow(body)
     raiseModalOverlay(pm)
-    playerStore.warnIfInsecureContext() // 先检测安全环境：非安全上下文无法获取 WebCodecs 解码器，立即提醒
+    playerStore.warnIfInsecureContext() // 非安全环境自动使用原生回退播放，仅一次性非阻塞提示
   }
 })
 

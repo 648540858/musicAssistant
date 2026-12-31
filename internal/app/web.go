@@ -889,6 +889,8 @@ func serveApp(a *App, w http.ResponseWriter, req *http.Request) {
 		deleteBatchHandler(a, w, req)
 	case "/api/audio":
 		audioStreamHandler(a, w, req)
+	case "/api/audioNative":
+		audioNativeHandler(a, w, req)
 	case "/api/audioError":
 		sendJson(w, 200, map[string]any{"error": getAudioError(queryValue(req, "path"))})
 	case "/api/permissionProblems":

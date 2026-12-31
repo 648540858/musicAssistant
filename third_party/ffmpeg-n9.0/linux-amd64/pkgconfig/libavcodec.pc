@@ -9,6 +9,6 @@ Version: 63.1.100
 Requires: libswresample >= 7.1.100, libavutil >= 61.1.100
 Requires.private: 
 Conflicts:
-Libs: -L${libdir} -lavcodec -pthread -lm -latomic -lopus
+Libs: -L${libdir} -lavcodec -pthread -lm -latomic -lmp3lame -lopus
 Libs.private: 
 Cflags: -I${includedir}

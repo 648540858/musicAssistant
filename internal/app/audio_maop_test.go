@@ -79,20 +79,28 @@ func TestServeMaopFile(t *testing.T) {
 	}
 }
 
-// TestAudioCacheKeyVersion 验证缓存键随输出格式版本提升而失效（旧 .ogg/.mp3
-// 条目不会被新键命中，由 pruneAudioCache 逐步清理）。
+// TestAudioCacheKeyVersion 验证缓存键随输出格式与版本提升而失效（旧 .ogg
+// 条目不会被新键命中，由 pruneAudioCache 逐步清理；maop/mp3 缓存互不串扰）。
 func TestAudioCacheKeyVersion(t *testing.T) {
 	s := Song{Path: "/m/a.mp3", Size: 100, MTime: 42, Format: "mp3"}
-	key := audioCacheKey(s, 96)
+	key := audioCacheKey(s, 96, "maop")
 	if key == "" || len(key) != 40 {
 		t.Errorf("cache key=%q", key)
 	}
 	// 同输入同参数 → 同键（确定性）。
-	if audioCacheKey(s, 96) != key {
+	if audioCacheKey(s, 96, "maop") != key {
 		t.Error("cache key not deterministic")
 	}
 	// 码率变化 → 键变化。
-	if audioCacheKey(s, 128) == key {
+	if audioCacheKey(s, 128, "maop") == key {
 		t.Error("bitrate change should change cache key")
+	}
+	// 输出格式变化 → 键变化（maop 与 mp3 缓存互不串扰）。
+	if audioCacheKey(s, 96, "mp3") == key {
+		t.Error("format change should change cache key")
+	}
+	// 空格式按 maop 处理，与显式 maop 同键。
+	if audioCacheKey(s, 96, "") != key {
+		t.Error("empty format should default to maop")
 	}
 }

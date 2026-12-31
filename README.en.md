@@ -11,7 +11,7 @@ A self-hosted local music library manager with an embedded Web UI, designed for 
 - **Library scanning**: scans music directories to build a data index, speeding up search.
 - **Audio fingerprinting**: collects Chromaprint audio fingerprints, used for duplicate-song detection and AcoustID online lookup.
 - **Metadata completion**: searches multiple data sources for matching songs, compares candidates and fills fields as selected; supports per-song completion and full-library auto-completion of incomplete entries, via both metadata-field scraping and audio-fingerprint scraping.
-- **Playback**: built-in playback view with synced scrolling lyrics; the server transcodes to Opus in real time and caches the result, and the client decodes with WebCodecs, enabling instant playback and fast seeking.
+- **Playback**: built-in playback view with synced scrolling lyrics; the server transcodes to Opus in real time and caches the result, and the client decodes with WebCodecs, enabling instant playback and fast seeking; in non-secure contexts (plain HTTP on a LAN address) or browsers without WebCodecs it falls back to native `<audio>` playback (browser-playable formats are served directly, others are transcoded to an MP3 stream).
 - **Organize and cleanup**: accurate duplicate detection based on audio fingerprints; duplicate files can be moved directly to the trash; undo is supported.
 - **Low-quality song detection**: batch-detects and removes low-quality songs.
 - **Data repair**: repairs audio files with malformed formats.

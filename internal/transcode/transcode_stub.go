@@ -10,3 +10,8 @@ func InProcessAvailable() bool { return false }
 func TranscodeToOpus(src, dst string, bitrate int, startMs int64) error {
 	return ErrUnsupported
 }
+
+// TranscodeToMP3 在 !cgo 构建中始终返回 ErrUnsupported。
+func TranscodeToMP3(src, dst string, bitrate int, startMs int64) error {
+	return ErrUnsupported
+}

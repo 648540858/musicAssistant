@@ -19,6 +19,7 @@ BUILD="${CACHE}/build"
 
 FFMPEG_VERSION=n9.0
 OPUS_VERSION=1.5.2
+LAME_VERSION=3.100
 CHROMAPRINT_VERSION=1.5.1
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 TARGET="${1:-all}"
@@ -44,6 +45,7 @@ mkdir -p "${DL}" "${SRC}" "${BUILD}" \
   "${ROOT}/third_party/ffmpeg-${FFMPEG_VERSION}" \
   "${ROOT}/third_party/chromaprint-${CHROMAPRINT_VERSION}"
 fetch "https://github.com/xiph/opus/releases/download/v${OPUS_VERSION}/opus-${OPUS_VERSION}.tar.gz" "${DL}/opus-${OPUS_VERSION}.tar.gz"
+fetch "https://downloads.sourceforge.net/project/lame/lame/${LAME_VERSION}/lame-${LAME_VERSION}.tar.gz" "${DL}/lame-${LAME_VERSION}.tar.gz"
 fetch "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.tar.gz" "${DL}/ffmpeg-${FFMPEG_VERSION}.tar.gz"
 fetch "https://github.com/acoustid/chromaprint/releases/download/v${CHROMAPRINT_VERSION}/chromaprint-${CHROMAPRINT_VERSION}.tar.gz" "${DL}/chromaprint-${CHROMAPRINT_VERSION}.tar.gz"
 
@@ -58,7 +60,7 @@ for path in sorted(glob.glob(sys.argv[1] + '/*.pc')):
     s = re.sub(r'^libdir=.*$', 'libdir=${prefix}/lib', s, flags=re.M)
     s = re.sub(r'^includedir=.*$', 'includedir=${prefix}/include', s, flags=re.M)
     def fix_libs(m):
-        line = re.sub(r'\s+-L/(?:opt|tmp|home|usr/local)[^\s]*', '', m.group(0))
+        line = re.sub(r'\s+-L/[^\s]*', '', m.group(0))
         out, seen = [], set()
         for p in line.split():
             if p == '-lm':
@@ -68,6 +70,7 @@ for path in sorted(glob.glob(sys.argv[1] + '/*.pc')):
             out.append(p)
         return ' '.join(out)
     s = re.sub(r'^Libs:.*$', fix_libs, s, flags=re.M)
+    s = re.sub(r'^Cflags:.*$', lambda m: ' '.join(p for p in m.group(0).split() if not p.startswith('-I/')), s, flags=re.M)
     open(path, 'w').write(s)
 PY
 }
@@ -94,6 +97,37 @@ build_arch() {
     ./configure --prefix="${prefix}" --disable-shared --enable-static --disable-doc --disable-extra-programs "${cross_args[@]}" && \
     make -j"${JOBS}" && make install )
 
+  echo "==== [${arch}] LAME ${LAME_VERSION} ===="
+  local lame_src="${work}/lame"
+  tar -xzf "${DL}/lame-${LAME_VERSION}.tar.gz" -C "${work}"
+  mv "${work}/lame-${LAME_VERSION}" "${lame_src}"
+  # 只构建 libmp3lame 静态库（不构建 lame 命令行前端）。
+  # 老版本 autoconf 脚本在 gcc 14+ 下需要放宽隐式声明/指针转换告警。
+  ( cd "${lame_src}" && \
+    CFLAGS="-O2 -Wno-implicit-function-declaration -Wno-int-conversion" \
+    ./configure --prefix="${prefix}" --disable-shared --enable-static \
+      --disable-frontend --disable-doc --disable-nls "${cross_args[@]}" && \
+    make -j"${JOBS}" && make install )
+  # LAME 不提供 pkg-config 文件：手写 lame.pc（FFmpeg 的 libmp3lame 检测依赖 pkg-config 名 lame）。
+  # 部分发行版上 LAME 的 configure 会把库装到 lib64；统一拷一份到 lib/ 供 FFmpeg 与
+  # 最终 third_party 布局（lib/）使用。
+  mkdir -p "${prefix}/lib/pkgconfig"
+  local lame_a
+  lame_a="$(find "${prefix}" -name libmp3lame.a | head -1)"
+  [ -n "${lame_a}" ] && [ "${lame_a}" != "${prefix}/lib/libmp3lame.a" ] && cp -a "${lame_a}" "${prefix}/lib/libmp3lame.a"
+  cat > "${prefix}/lib/pkgconfig/lame.pc" <<EOF
+prefix=${prefix}
+exec_prefix=\${prefix}
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: lame
+Description: LAME MP3 encoding library
+Version: ${LAME_VERSION}
+Libs: -L\${libdir} -lmp3lame -lm
+Cflags: -I\${includedir}
+EOF
+
   echo "==== [${arch}] FFmpeg ${FFMPEG_VERSION} ===="
   local ff_src="${work}/ffmpeg"
   tar -xzf "${DL}/ffmpeg-${FFMPEG_VERSION}.tar.gz" -C "${work}"
@@ -101,6 +135,9 @@ build_arch() {
   # 配置与仓库现有静态库保持一致（见 internal/transcode 与 go-astiav 所需）。
   local ff_args=(
     --prefix="${prefix}"
+    --extra-cflags="-I${prefix}/include"
+    --extra-ldflags="-L${prefix}/lib"
+    --pkg-config-flags="--static"
     --disable-shared --enable-static --disable-doc --disable-programs --disable-debug
     --disable-everything --disable-autodetect
     --enable-protocol=file
@@ -108,12 +145,14 @@ build_arch() {
     --enable-muxer='ogg,flac'
     --enable-decoder='flac,mp3,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,dst,ape,wmav1,wmav2,pcm_s16be,pcm_s16le,aac,alac,vorbis,opus,mp3adu'
     --enable-parser='flac,mpegaudio,aac,vorbis,opus'
-    --enable-encoder='libopus,flac'
+    --enable-encoder='libopus,flac,libmp3lame'
     --enable-filter='aformat,aresample,asetnsamples,atrim'
     --enable-libopus
+    --enable-libmp3lame
   )
   if [ "${arch}" = "arm64" ]; then
-    ff_args+=(--enable-cross-compile --arch=aarch64 --target-os=linux --cc="${cc}" --cxx="${cxx}" --cross-prefix="${host}-")
+    # 交叉编译时 FFmpeg 默认查找 ${host}-pkg-config；容器内只有原生 pkg-config，需显式指定。
+    ff_args+=(--enable-cross-compile --arch=aarch64 --target-os=linux --cc="${cc}" --cxx="${cxx}" --cross-prefix="${host}-" --pkg-config=pkg-config)
   fi
   ( cd "${ff_src}" && \
     PKG_CONFIG_PATH="${prefix}/lib/pkgconfig:${prefix}/lib64/pkgconfig" \
@@ -154,6 +193,7 @@ build_arch() {
   opus_pc="$(find "${prefix}" -name opus.pc | head -1)"
   [ -n "${opus_pc}" ] && cp -a "${opus_pc}" "${ff_dest}/pkgconfig/opus.pc"
   normalize_pc "${ff_dest}/pkgconfig"
+  cp -a "${prefix}/lib/libmp3lame.a" "${ff_dest}/lib/libmp3lame.a"
   local cp_a
   cp_a="$(find "${prefix}" -name libchromaprint.a | head -1)"
   cp -a "${cp_a}" "${cp_dest}/libchromaprint.a"

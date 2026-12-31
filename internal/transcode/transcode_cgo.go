@@ -26,6 +26,21 @@ const (
 	maopPacketMs = 20
 	// maopHeaderSize：MAOP 流头部字节数（见 writeMAOPHeader 注释）。
 	maopHeaderSize = 8
+	// mp3FrameSize：libmp3lame（MPEG Layer III）每帧 1152 样本；编码器
+	// 拒绝 nb_samples 大于 frame_size 的帧，滤镜链 asetnsamples 必须切到该值。
+	mp3FrameSize = 1152
+	// libmp3lame 仅支持 s16p/s32p/fltp（不接受交错 flt），故 MP3 路径用 fltp。
+	mp3SampleFmt = astiav.SampleFormatFltp
+)
+
+// outputFormat 是内置转码的输出编码格式。
+type outputFormat int
+
+const (
+	// outputMAOP：MAOP 分帧 Opus 流（WebCodecs 播放路径）。
+	outputMAOP outputFormat = iota
+	// outputMP3：裸 MPEG Layer III 帧流（<audio> 兼容播放路径）。
+	outputMP3
 )
 
 // MAOP（MusicAssistant Opus）流格式：供 WebCodecs AudioDecoder 直接消费的最小
@@ -50,8 +65,21 @@ func InProcessAvailable() bool { return true }
 //
 // 并发安全：每次调用独立分配全部 FFmpeg 资源，无包级状态。
 func TranscodeToOpus(src, dst string, bitrate int, startMs int64) error {
-	t := &transcoder{closer: astikit.NewCloser()}
-	// 释放顺序：先释放 FFmpeg 资源，再关闭文件（MAOP 直写文件，无 IO 回调引用）。
+	return transcodeTo(src, dst, bitrate, startMs, outputMAOP)
+}
+
+// TranscodeToMP3 把 src 文件的第一条音频流转码为 dst 处的裸 MP3（MPEG Layer III）
+// 帧流（48 kHz，CBR 码率 bitrate 比特/秒，每帧 1152 样本）。startMs > 0 的定位
+// 语义与 TranscodeToOpus 完全一致（SeekFrame 定位 + atrim 样本级裁剪）。
+// 输出为连续完整 MP3 帧（每帧自带 4 字节帧头与长度信息），无容器封装，
+// 浏览器 <audio> 可直接流式播放，服务端 seek = 按帧头解析跳帧。
+func TranscodeToMP3(src, dst string, bitrate int, startMs int64) error {
+	return transcodeTo(src, dst, bitrate, startMs, outputMP3)
+}
+
+func transcodeTo(src, dst string, bitrate int, startMs int64, format outputFormat) error {
+	t := &transcoder{closer: astikit.NewCloser(), format: format}
+	// 释放顺序：先释放 FFmpeg 资源，再关闭文件（输出直写文件，无 IO 回调引用）。
 	defer func() {
 		t.closer.Close()
 		if t.outFile != nil {
@@ -90,9 +118,15 @@ type transcoder struct {
 	filterFrame *astiav.Frame
 	encPkt      *astiav.Packet
 	outFile     *os.File
-	// outLayout 编码器目标声道布局（libopus 仅支持 mono/stereo；多声道输入
-	// 如 5.1 FLAC 需在滤镜链里下混为立体声）。
+	// outLayout 编码器目标声道布局（libopus/libmp3lame 均仅支持 mono/stereo；
+	// 多声道输入如 5.1 FLAC 需在滤镜链里下混为立体声）。
 	outLayout astiav.ChannelLayout
+	// format 输出编码格式（MAOP/Opus 或裸 MP3 帧流）。
+	format outputFormat
+	// sampleRate/frameSize/sampleFmt 编码器采样率、每帧样本数与输入采样格式（过滤镜链）。
+	sampleRate int
+	frameSize  int
+	sampleFmt  astiav.SampleFormat
 	// 解码容错统计：跳过坏包后仍完成转码；全部失败才返回错误。
 	decodeErrs     int
 	firstDecodeErr error
@@ -253,9 +287,20 @@ func (t *transcoder) seekAndPrime(startMs int64) (*astiav.Frame, int64, error) {
 }
 
 func (t *transcoder) openOutput(dst string, bitrate int) error {
-	encCodec := astiav.FindEncoder(astiav.CodecIDOpus)
+	codecID := astiav.CodecIDOpus
+	codecName := "opus"
+	t.sampleRate = opusSampleRate
+	t.frameSize = opusFrameSize
+	t.sampleFmt = opusSampleFmt
+	if t.format == outputMP3 {
+		codecID = astiav.CodecIDMp3
+		codecName = "mp3"
+		t.frameSize = mp3FrameSize
+		t.sampleFmt = mp3SampleFmt
+	}
+	encCodec := astiav.FindEncoder(codecID)
 	if encCodec == nil {
-		return errors.New("opus encoder not found")
+		return fmt.Errorf("%s encoder not found", codecName)
 	}
 	t.encCodec = encCodec
 
@@ -266,15 +311,15 @@ func (t *transcoder) openOutput(dst string, bitrate int) error {
 	t.encCC = encCC
 	t.closer.Add(encCC.Free)
 
-	// 按 opus 要求配置：48 kHz、flt、目标声道布局、目标码率。
-	// libopus 仅支持单声道与立体声（5.1 等会报 Invalid channel layout）。
+	// 按编码器要求配置：48 kHz、编码器支持的采样格式、目标声道布局、目标码率。
+	// libopus/libmp3lame 仅支持单声道与立体声（5.1 等会报 Invalid channel layout）。
 	inCh := t.decCC.ChannelLayout().Channels()
 	t.outLayout = astiav.ChannelLayoutStereo
 	if inCh == 1 {
 		t.outLayout = astiav.ChannelLayoutMono
 	}
-	encCC.SetSampleRate(opusSampleRate)
-	encCC.SetSampleFormat(opusSampleFmt)
+	encCC.SetSampleRate(t.sampleRate)
+	encCC.SetSampleFormat(t.sampleFmt)
 	encCC.SetChannelLayout(t.outLayout)
 	encCC.SetBitRate(int64(bitrate))
 	if err := encCC.Open(encCodec, nil); err != nil {
@@ -286,6 +331,11 @@ func (t *transcoder) openOutput(dst string, bitrate int) error {
 		return fmt.Errorf("creating output file failed: %w", err)
 	}
 	t.outFile = f
+
+	if t.format == outputMP3 {
+		// 裸 MP3 帧流：无文件头，首帧写出后 .part 文件即非空并可被 <audio> 播放。
+		return nil
+	}
 
 	// 立即写入 MAOP 头部（版本 1、声道数、每包 20ms），.part 文件随即非空，
 	// 便于转码同时流式播放。
@@ -358,10 +408,10 @@ func (t *transcoder) initFilter(trimSamples int64) error {
 	inputs.SetNext(nil)
 
 	// atrim（如有）放在最前：在源采样率域做样本级裁剪（seek 对齐）。
-	// 随后重采样到 48 kHz 并强制 opus 编码器输入格式；asetnsamples 把帧切到
-	// 编码器 frame_size（960 样本），否则 SendFrame 报 EINVAL。
+	// 随后重采样到 48 kHz 并强制编码器输入格式；asetnsamples 把帧切到
+	// 编码器 frame_size（opus 960 样本；mp3 1152 样本），否则 SendFrame 报 EINVAL。
 	content := fmt.Sprintf("aresample=sample_rate=%d,aformat=sample_fmts=%s:channel_layouts=%s,asetnsamples=n=%d",
-		opusSampleRate, opusSampleFmt.Name(), t.outLayout.String(), opusFrameSize)
+		t.sampleRate, t.sampleFmt.Name(), t.outLayout.String(), t.frameSize)
 	if trimSamples > 0 {
 		content = fmt.Sprintf("atrim=start_sample=%d,%s", trimSamples, content)
 	}
@@ -539,8 +589,13 @@ func (t *transcoder) encodeWriteFrame(f *astiav.Frame) error {
 			}
 			defer t.encPkt.Unref()
 
-			// 写 MAOP 包：uint32le 长度 + 负载（每包固定 20ms）。
-			if err := writeMAOPPacket(t.outFile, t.encPkt.Data()); err != nil {
+			if t.format == outputMP3 {
+				// 裸 MP3：每个编码包即一个完整 MPEG 帧（含帧头），顺序直写。
+				if _, err := t.outFile.Write(t.encPkt.Data()); err != nil {
+					return false, fmt.Errorf("writing packet: %w", err)
+				}
+			} else if err := writeMAOPPacket(t.outFile, t.encPkt.Data()); err != nil {
+				// 写 MAOP 包：uint32le 长度 + 负载（每包固定 20ms）。
 				return false, fmt.Errorf("writing packet: %w", err)
 			}
 			t.packetsWritten++

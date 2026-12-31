@@ -27,6 +27,9 @@ const audioCacheMaxBytes = int64(2 << 30) // 2 GiB LRU cap
 // maopContentType MAOP/Opus 播放流的 Content-Type（前端 WebCodecs 自行解帧解码）。
 const maopContentType = "application/octet-stream"
 
+// mp3ContentType 裸 MP3 帧流（<audio> 兼容播放路径）的 Content-Type。
+const mp3ContentType = "audio/mpeg"
+
 func nativeAudioContentType(ext string) string {
 	switch strings.ToLower(ext) {
 	case ".mp3":
@@ -56,11 +59,15 @@ func audioCacheDir(dataDir string) string {
 	return filepath.Join(dataDir, "audio-cache")
 }
 
-func audioCacheKey(s Song, bitrateK int) string {
+func audioCacheKey(s Song, bitrateK int, format string) string {
+	if format == "" {
+		format = "maop"
+	}
 	h := sha1.New()
+	// v5：缓存键增加输出格式维度（maop/mp3 互不串扰）。
 	// v4：输出由 OGG 容器改为 MAOP 分帧流（WebCodecs 直接解码），
-	// 提升缓存版本使旧条目失效（旧 .ogg/.mp3 缓存由 pruneAudioCache 逐步清理）。
-	fmt.Fprintf(h, "%s|%d|%d|%s|%d|v4", s.Path, s.Size, s.MTime, s.Format, bitrateK)
+	// 提升缓存版本使旧条目失效（旧 .ogg 缓存由 pruneAudioCache 逐步清理）。
+	fmt.Fprintf(h, "%s|%d|%d|%s|%d|%s|v5", s.Path, s.Size, s.MTime, s.Format, bitrateK, format)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -189,7 +196,7 @@ func waitPartFile(path string, job *transcodeJob, timeout time.Duration) error {
 	}
 }
 
-func startTranscodeJob(a *App, s Song, finalPath, key string, bitrateK int, startMs int64, cache bool) (*transcodeJob, error) {
+func startTranscodeJob(a *App, s Song, finalPath, key string, bitrateK int, startMs int64, format string, cache bool) (*transcodeJob, error) {
 	if !transcode.InProcessAvailable() {
 		return nil, errors.New("当前构建未启用内置音频解码（需要 cgo 构建）")
 	}
@@ -202,10 +209,10 @@ func startTranscodeJob(a *App, s Song, finalPath, key string, bitrateK int, star
 	transcodeMu.Lock()
 	transcodeJobs[key] = job
 	transcodeMu.Unlock()
-	logApp("音频转码开始: path=%s start_ms=%d bitrate=%dk cache=%t", s.Path, startMs, bitrateK, cache)
+	logApp("音频转码开始: path=%s start_ms=%d bitrate=%dk fmt=%s cache=%t", s.Path, startMs, bitrateK, format, cache)
 
 	go func() {
-		err := transcodeToFile(a, s, partPath, bitrateK, startMs)
+		err := transcodeToFile(a, s, partPath, bitrateK, startMs, format)
 		if err == nil && cache {
 			if _, statErr := os.Stat(partPath); statErr != nil {
 				err = statErr
@@ -232,9 +239,10 @@ func startTranscodeJob(a *App, s Song, finalPath, key string, bitrateK int, star
 	return job, nil
 }
 
-// transcodeToFile 把音频转码到 outPath（MAOP/Opus 流）：使用内置 go-astiav 解码，
+// transcodeToFile 把音频转码到 outPath（format 为 "maop" 时输出 MAOP/Opus 流，
+// "mp3" 时输出裸 MP3 帧流）：使用内置 go-astiav 解码，
 // 不做外部 ffmpeg CLI 回退；输入预处理（ID3 剥离 / FLAC 修复）在此完成。
-func transcodeToFile(a *App, s Song, outPath string, bitrateK int, startMs int64) error {
+func transcodeToFile(a *App, s Song, outPath string, bitrateK int, startMs int64, format string) error {
 	if !transcode.InProcessAvailable() {
 		return transcode.ErrUnsupported
 	}
@@ -244,6 +252,12 @@ func transcodeToFile(a *App, s Song, outPath string, bitrateK int, startMs int64
 	}
 	if cleanup != nil {
 		defer cleanup()
+	}
+	if format == "mp3" {
+		if err := transcode.TranscodeToMP3(input, outPath, bitrateK*1000, startMs); err != nil {
+			return fmt.Errorf("内置转码失败: %w", err)
+		}
+		return nil
 	}
 	if err := transcode.TranscodeToOpus(input, outPath, bitrateK*1000, startMs); err != nil {
 		return fmt.Errorf("内置转码失败: %w", err)
@@ -308,7 +322,7 @@ func pruneAudioCache(dir string, maxBytes int64) {
 	items := []item{}
 	var total int64
 	for _, e := range entries {
-		// 清理转码缓存（.maop 为当前格式；.ogg/.mp3 为旧格式遗留条目）。
+		// 清理转码缓存（.maop/.mp3 为当前格式；.ogg 为旧格式遗留条目）。
 		name := e.Name()
 		if e.IsDir() || (!strings.HasSuffix(name, ".maop") && !strings.HasSuffix(name, ".ogg") && !strings.HasSuffix(name, ".mp3")) {
 			continue
@@ -334,7 +348,7 @@ func pruneAudioCache(dir string, maxBytes int64) {
 	}
 }
 
-func followAudioPart(w http.ResponseWriter, req *http.Request, path string, job *transcodeJob, src string) {
+func followAudioPart(w http.ResponseWriter, req *http.Request, path string, job *transcodeJob, src string, contentType string) {
 	// The part file is already present with data before this is called.
 	f, err := os.Open(path)
 	if err != nil {
@@ -343,7 +357,7 @@ func followAudioPart(w http.ResponseWriter, req *http.Request, path string, job 
 		return
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", maopContentType)
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Accept-Ranges", "none")
 	w.WriteHeader(200)
@@ -433,9 +447,48 @@ func audioDownloadHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	http.ServeContent(w, req, name, st.ModTime(), f)
 }
 
-// audioStreamHandler 提供 MAOP/Opus 播放流：所有受支持格式均在进程内转码
-// （48kHz Opus，每包 20ms），由前端 WebCodecs 直接解码。start（毫秒）支持
-// 按时长 seek：已有缓存文件时按包跳过，未缓存时启动带定位的转码任务并流式输出。
+// audioNativeHandler 内联服务曲库原始音频文件（支持 Range/206）。
+// 供非安全环境 / 无 WebCodecs 时的原生 <audio> 播放路径使用：
+// 不做格式白名单（能否播由前端 canPlayType 判定），与 /api/download 的区别是
+// 使用 inline 而非 attachment，并允许回收站试听。
+func audioNativeHandler(a *App, w http.ResponseWriter, req *http.Request) {
+	p := queryValue(req, "path")
+	s := getSong(a, p)
+	if s.Path == "" {
+		if ts, ok := trashPreviewSong(a, p); ok {
+			s = ts
+		} else {
+			serveErrorText(w, 404, "song not found")
+			return
+		}
+	}
+	f, err := os.Open(s.Path)
+	if err != nil {
+		msg := friendlyReadError(s.Path, err)
+		logApp("原生播放打开文件失败: path=%s err=%v", s.Path, err)
+		serveErrorText(w, 404, msg)
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		serveErrorText(w, 500, "stat failed")
+		return
+	}
+	ct := nativeAudioContentType(strings.ToLower(filepath.Ext(s.Path)))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, st.Size(), st.ModTime().UnixNano()))
+	http.ServeContent(w, req, filepath.Base(s.Path), st.ModTime(), f)
+}
+
+// audioStreamHandler 提供 MAOP/Opus（或裸 MP3）播放流：所有受支持格式均在进程内转码
+// （MAOP：48kHz Opus，每包 20ms，由前端 WebCodecs 直接解码；MP3：48kHz CBR 裸帧流，
+// 供非安全/无 WebCodecs 环境的 <audio> 回退播放）。fmt 参数：maop（默认）| mp3。
+// start（毫秒）支持按时长 seek：已有缓存文件时按包/帧跳过，未缓存时启动带定位的
+// 转码任务并流式输出。
 func audioStreamHandler(a *App, w http.ResponseWriter, req *http.Request) {
 	p := queryValue(req, "path")
 	s := getSong(a, p)
@@ -460,6 +513,14 @@ func audioStreamHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	format := "maop"
+	if v := strings.ToLower(queryValue(req, "fmt")); v != "" && v != "maop" {
+		if v != "mp3" {
+			serveErrorText(w, 400, "不支持的播放格式: "+queryValue(req, "fmt"))
+			return
+		}
+		format = v
+	}
 	startMs := int64(0)
 	if v := queryValue(req, "start"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
@@ -474,19 +535,37 @@ func audioStreamHandler(a *App, w http.ResponseWriter, req *http.Request) {
 
 	cacheDir := audioCacheDir(a.DataDir)
 	bitrateK := a.currentPreviewBitrate()
-	key := audioCacheKey(s, bitrateK)
-	finalPath := filepath.Join(cacheDir, key+".maop")
+	key := audioCacheKey(s, bitrateK, format)
+	cacheExt := ".maop"
+	contentType := maopContentType
+	if format == "mp3" {
+		cacheExt = ".mp3"
+		contentType = mp3ContentType
+	}
+	finalPath := filepath.Join(cacheDir, key+cacheExt)
+	// serveCached 服务缓存文件；返回 false 表示缓存文件损坏且尚未写响应
+	// （此时回退到转码任务重新生成）。
+	serveCached := func(start int64) bool {
+		if format == "mp3" {
+			return serveMP3File(w, req, finalPath, start, s.Path)
+		}
+		serveMaopFile(w, req, finalPath, start, s.Path)
+		return true
+	}
 
 	if snap <= 0 {
 		if _, err := os.Stat(finalPath); err == nil {
-			serveMaopFile(w, req, finalPath, 0, s.Path)
-			return
+			if serveCached(0) {
+				return
+			}
+			// 缓存文件损坏：删除后重新转码。
+			_ = os.Remove(finalPath)
 		}
 		transcodeMu.Lock()
 		job := transcodeJobs[key]
 		transcodeMu.Unlock()
 		if job == nil {
-			newJob, err := startTranscodeJob(a, s, finalPath, key, bitrateK, 0, true)
+			newJob, err := startTranscodeJob(a, s, finalPath, key, bitrateK, 0, format, true)
 			if err != nil {
 				logApp("播放请求失败: code=500 path=%s reason=%v", s.Path, err)
 				serveErrorText(w, 500, err.Error())
@@ -500,21 +579,23 @@ func audioStreamHandler(a *App, w http.ResponseWriter, req *http.Request) {
 			serveErrorText(w, 500, err.Error())
 			return
 		}
-		followAudioPart(w, req, job.partPath, job, s.Path)
+		followAudioPart(w, req, job.partPath, job, s.Path, contentType)
 		return
 	}
 
-	// seek：已有缓存文件 → 按包跳过；否则启动带定位的转码任务（不入缓存）并流式输出。
+	// seek：已有缓存文件 → 按包/帧跳过；否则（或缓存损坏）启动带定位的转码任务
+	// （不入缓存）并流式输出。
 	if _, err := os.Stat(finalPath); err == nil {
-		serveMaopFile(w, req, finalPath, snap, s.Path)
-		return
+		if serveCached(snap) {
+			return
+		}
 	}
 	jobKey := fmt.Sprintf("%s|s%d", key, snap)
 	transcodeMu.Lock()
 	job := transcodeJobs[jobKey]
 	transcodeMu.Unlock()
 	if job == nil {
-		newJob, err := startTranscodeJob(a, s, finalPath, jobKey, bitrateK, snap, false)
+		newJob, err := startTranscodeJob(a, s, finalPath, jobKey, bitrateK, snap, format, false)
 		if err != nil {
 			logApp("播放请求失败: code=500 path=%s reason=%v", s.Path, err)
 			serveErrorText(w, 500, err.Error())
@@ -527,7 +608,7 @@ func audioStreamHandler(a *App, w http.ResponseWriter, req *http.Request) {
 		serveErrorText(w, 500, err.Error())
 		return
 	}
-	followAudioPart(w, req, job.partPath, job, s.Path)
+	followAudioPart(w, req, job.partPath, job, s.Path, contentType)
 }
 
 func flacNeedsRepair(path string) bool {
